@@ -111,6 +111,42 @@ export type ComanetSettings = {
   webPlaces: WebPlacesSettings;
   /** Flux de ventes automatique (fichier d'un distributeur relu chaque heure, `src/lib/import/sales-feed.ts`). */
   salesFeed: SalesFeedSettings;
+  /** Animation grossiste : part gift / PPH, feu tricolore, plafonds mensuels, contrôle de dotation (`src/lib/wholesale/`). */
+  wholesaleOffers: WholesaleOfferSettings;
+};
+
+/**
+ * Offres d'animation grossiste (demande d'Hicham, 30/11/2026). Aucune de ces valeurs n'est écrite dans les calculs
+ * (`src/lib/wholesale/offer-shared.ts`) : tout se règle dans Paramètres → Animation grossiste.
+ */
+export type WholesaleOfferSettings = {
+  /** Valeur des gifts d'un palier ≤ N % du PPH des unités achetées (règle COMANET, toutes marques) : au-delà, feu orange. */
+  maxGiftPctPph: number;
+  /** Au-delà de N % du PPH : feu rouge, motif obligatoire pour soumettre. */
+  redGiftPctPph: number;
+  /** Le palier (unités achetées) est un multiple de ce pas. */
+  palierStep: number;
+  /** Plafond mensuel par responsable (MAD, coût prévu des offres validées dont le début tombe dans le mois). Clé : identifiant du compte. */
+  monthlyCaps: Record<string, number>;
+  /** Plafond appliqué à un responsable absent de `monthlyCaps` ; `null` = aucun plafond. */
+  defaultMonthlyCap: number | null;
+  /** Écart de dotation (en % des unités relevées) au-delà duquel le contrôle de clôture alerte. */
+  dotationGapAlertPct: number;
+  /** Poste budgétaire de l'activation qui porte les primes téléphonistes (reflété en dépense). */
+  primeCostItemKey: string;
+  /** Type d'activation créé à la validation d'une offre. */
+  activationTypeKey: string;
+};
+
+export const DEFAULT_WHOLESALE_OFFERS: WholesaleOfferSettings = {
+  maxGiftPctPph: 6,
+  redGiftPctPph: 8,
+  palierStep: 3,
+  monthlyCaps: {},
+  defaultMonthlyCap: null,
+  dotationGapAlertPct: 10,
+  primeCostItemKey: "PRIME_GROSSISTE",
+  activationTypeKey: "GROSSISTE",
 };
 
 /**
@@ -936,6 +972,7 @@ export const DEFAULT_SETTINGS: ComanetSettings = {
   cockpit: DEFAULT_COCKPIT,
   webPlaces: DEFAULT_WEB_PLACES,
   salesFeed: DEFAULT_SALES_FEED,
+  wholesaleOffers: DEFAULT_WHOLESALE_OFFERS,
 };
 
 export const SETTINGS_KEY = "comanet.rules";
@@ -971,6 +1008,7 @@ export function mergeSettings(stored: Partial<ComanetSettings> | null | undefine
     cockpit: { ...DEFAULT_COCKPIT, ...(stored.cockpit ?? {}) },
     webPlaces: { ...DEFAULT_WEB_PLACES, ...(stored.webPlaces ?? {}) },
     salesFeed: { ...DEFAULT_SALES_FEED, ...(stored.salesFeed ?? {}) },
+    wholesaleOffers: { ...DEFAULT_WHOLESALE_OFFERS, ...(stored.wholesaleOffers ?? {}), monthlyCaps: { ...(stored.wholesaleOffers?.monthlyCaps ?? {}) } },
   };
 }
 

@@ -2,14 +2,16 @@
  * File unique « À décider » : ce que les écrans (téléphone et Cockpit) affichent et ce qu'ils renvoient.
  * Logique pure, sans base : natures, tri, lecture d'une décision reçue, geste du téléphone.
  */
-export type ValidationKind = "CONTENU" | "ACTIVATION" | "PIECE" | "DECISION_AGENT" | "DECISION" | "RAPPORT";
+export type ValidationKind = "CONTENU" | "ACTIVATION" | "PIECE" | "DECISION_AGENT" | "DECISION" | "RAPPORT" | "OFFRE_GROSSISTE" | "REASSORT_GROSSISTE";
 
-export const VALIDATION_KINDS: ValidationKind[] = ["PIECE", "ACTIVATION", "CONTENU", "DECISION_AGENT", "DECISION", "RAPPORT"];
+export const VALIDATION_KINDS: ValidationKind[] = ["PIECE", "ACTIVATION", "OFFRE_GROSSISTE", "REASSORT_GROSSISTE", "CONTENU", "DECISION_AGENT", "DECISION", "RAPPORT"];
 
 /** Libellé et couleur d'une nature (pastille de la ligne). */
 export const KIND_META: Record<ValidationKind, { label: string; tone: "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray" | "accent" }> = {
   PIECE: { label: "Pièce bloquée", tone: "red" },
   ACTIVATION: { label: "Dépense", tone: "yellow" },
+  OFFRE_GROSSISTE: { label: "Offre grossiste", tone: "orange" },
+  REASSORT_GROSSISTE: { label: "Réassort de gifts", tone: "orange" },
   CONTENU: { label: "Contenu", tone: "purple" },
   DECISION_AGENT: { label: "Décision d'agent", tone: "blue" },
   DECISION: { label: "Décision marketing", tone: "accent" },
