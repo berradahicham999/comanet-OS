@@ -24,7 +24,7 @@ export const OFFER_STATUS_TONES: Record<OfferStatus, string> = {
 export const LIGHT_LABELS: Record<Light, string> = { VERT: "Vert", ORANGE: "Orange", ROUGE: "Rouge" };
 export const VERDICT_LABELS: Record<Verdict, string> = { RECONDUIRE: "Reconduire", AJUSTER: "Ajuster", ARRETER: "Arrêter" };
 
-export type WholesaleThresholds = { maxGiftPctPph: number; redGiftPctPph: number; palierStep: number; dotationGapAlertPct: number };
+export type WholesaleThresholds = { maxGiftPctPph: number; redGiftPctPph: number; dotationGapAlertPct: number };
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const isNum = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n);
@@ -47,10 +47,10 @@ export function acceptsSales(status: OfferStatus): boolean {
   return status === "EN_COURS";
 }
 
-/** Le palier doit être un multiple positif du pas réglé (3 par défaut). Renvoie le motif du refus, ou `null`. */
-export function palierError(palierBuy: number, step: number): string | null {
-  if (!Number.isInteger(palierBuy) || palierBuy <= 0) return "Le palier doit être un nombre entier d'unités achetées.";
-  if (step > 1 && palierBuy % step !== 0) return `Le palier doit être un multiple de ${step} (3, 6, 9…).`;
+/** Palier libre : un nombre entier d'unités achetées, de 1 à 100 (« 1 acheté = 1 gift » comme « 10 achetés = 1 gift »). Motif du refus, ou `null`. */
+export function palierError(palierBuy: number): string | null {
+  if (!Number.isInteger(palierBuy) || palierBuy <= 0) return "Le palier doit être un nombre entier d'unités achetées (1 ou plus).";
+  if (palierBuy > 100) return "Palier trop grand : 100 unités achetées au plus.";
   return null;
 }
 
