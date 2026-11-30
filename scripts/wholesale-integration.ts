@@ -65,7 +65,7 @@ async function main() {
 
   // 1. Moulinette : 3 achetés = 1 trousse, objectif 30 → dotation 10, coût 150, 4,17 % du PPH, feu vert.
   const base = { clientId: grossiste.id, brandId: brand.id, productIds: [prod.id], palierBuy: 3, targetUnits: 30, primePerPalier: 5, startDate: yesterday, endDate: yesterday, gifts: [{ inventoryItemId: trousse.id, qtyPerPalier: 1 }] };
-  await refused("palier hors multiple de 3", () => W.saveOffer({ ...base, palierBuy: 4 }, vSara), /multiple de 3/);
+  await refused("palier nul", () => W.saveOffer({ ...base, palierBuy: 0 }, vSara), /entier/);
   await refused("client qui n'est pas un grossiste", () => W.saveOffer({ ...base, clientId: pharma.id }, vSara), /pas un grossiste/);
   const { id: offerId, light } = await W.saveOffer({ ...base, clientEventId: `evt-${tag}` }, vSara);
   const again = await W.saveOffer({ ...base, clientEventId: `evt-${tag}` }, vSara);

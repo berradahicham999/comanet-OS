@@ -439,7 +439,7 @@ l'activation « Action grossiste » (`settings.wholesaleOffers.activationTypeKey
 matériel est chargé à l'achat, décision d'Hicham du 30/11/2026), primes téléphonistes au poste `primeCostItemKey` (`PRIME_GROSSISTE`, créé par la migration 0064, dépense TRADE).
 Le lancement et chaque réassort font un BL de matériel sur le grossiste (`validateDocument()`) : le stock Matériel diminue, rien de
 plus. Clôture : restants comptés, récupérés (ENTREE au stock central) ou laissés (affichés dans la moulinette suivante), contrôle de
-dotation (écart au-delà de `dotationGapAlertPct` → notification OFFER_GAP). Seuils (6 % du PPH, feu rouge, pas du palier, plafonds
+dotation (écart au-delà de `dotationGapAlertPct` → notification OFFER_GAP). Seuils (6 % du PPH, feu rouge, plafonds
 mensuels par personne) dans `settings.wholesaleOffers` (Paramètres → Opérations). Écrans : `/m/offres`, `/m/offre-edit` (moulinette),
 `/m/offre` (fiche, décision, lancement, clôture, bilan), `/m/offre-ventes` (saisie multi-pharmacies, idempotente par ligne) ;
 `/terrain/offres-grossiste` (historique comparatif) ; file « À décider » (OFFRE_GROSSISTE, REASSORT_GROSSISTE). Test d'intégration :

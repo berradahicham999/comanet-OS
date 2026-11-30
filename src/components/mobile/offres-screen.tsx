@@ -24,7 +24,7 @@ import { localDay } from "./stock-editor";
 
 type Moulinette = {
   today: string;
-  thresholds: { maxGiftPctPph: number; redGiftPctPph: number; palierStep: number; dotationGapAlertPct: number };
+  thresholds: { maxGiftPctPph: number; redGiftPctPph: number; dotationGapAlertPct: number };
   wholesalers: { id: string; name: string; city: string | null }[];
   brands: { id: string; name: string }[];
   products: { productId: string; name: string; pph: number | null; costPrice: number | null; netPrice: number | null }[];
@@ -146,13 +146,17 @@ export function OfferEditScreen() {
   const { online } = useMobile();
   const id = useQueryId();
   const [data, setData] = useState<Moulinette | null>(null);
+  const [dataBrand, setDataBrand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clientId, setClientId] = useState<string | null>(null);
   const [clientQ, setClientQ] = useState("");
   const [brandId, setBrandId] = useState<string | null>(null);
-  const [productIds, setProductIds] = useState<string[]>([]);
-  const [palier, setPalier] = useState(3);
-  const [target, setTarget] = useState("30");
+  // Produits : toute la gamme de la marque par défaut (palier sur produits mélangés) ; « Choisir » pour une sélection.
+  const [productMode, setProductMode] = useState<"ALL" | "PICK">("ALL");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [productQ, setProductQ] = useState("");
+  const [palierText, setPalierText] = useState("3");
+  const [target, setTarget] = useState("");
   const [prime, setPrime] = useState("");
   const [start, setStart] = useState(localDay);
   const [end, setEnd] = useState(() => plusDays(localDay(), 30));
@@ -172,7 +176,7 @@ export function OfferEditScreen() {
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Offre introuvable.");
       const o = j.offer as OfferDetail;
-      setClientId(o.client.id); setBrandId(o.brand.id); setProductIds(o.products.map((p) => p.productId)); setPalier(o.offer.palierBuy);
+      setClientId(o.client.id); setBrandId(o.brand.id); setProductMode("PICK"); setPickedIds(o.products.map((p) => p.productId)); setPalierText(String(o.offer.palierBuy));
       setTarget(String(o.offer.targetUnits)); setPrime(o.offer.primePerPalier ?? ""); setStart(o.offer.startDate); setEnd(o.offer.endDate); setNote(o.offer.note ?? "");
       setGifts(o.gifts.map((g) => ({ key: g.id, itemId: g.isNew ? null : g.inventoryItemId, newName: g.isNew ? g.name : "", newCost: g.isNew && g.unitCost !== null ? String(g.unitCost) : "", newSupplier: g.newSupplier ?? "", qty: g.qtyPerPalier })));
       setLoaded(true);
@@ -185,12 +189,18 @@ export function OfferEditScreen() {
       const r = await fetch(`/api/m/offres?${qs}`, { cache: "no-store" });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Chargement impossible.");
-      setData(j); setError(null);
+      setData(j); setDataBrand(brandId); setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Chargement impossible."); }
   }, [clientId, brandId]);
   useEffect(() => { if (!online) return; const h = setTimeout(() => void load(), 0); return () => clearTimeout(h); }, [online, load]);
 
   const targetN = Number(target) || 0;
+  const palier = Number(palierText) || 0;
+  const productIds = useMemo(
+    // « Toute la gamme » = les produits chargés pour CETTE marque (jamais ceux de la marque précédente pendant le rechargement).
+    () => (productMode === "ALL" ? (data && dataBrand === brandId ? data.products.map((p) => p.productId) : []) : pickedIds),
+    [productMode, pickedIds, data, dataBrand, brandId],
+  );
   const pricing = useMemo(() => {
     if (!data) return null;
     const ginputs: GiftInput[] = gifts.map((g) => {
@@ -225,12 +235,16 @@ export function OfferEditScreen() {
     );
   }
 
-  const step = data.thresholds.palierStep;
-  const pErr = palierError(palier, step);
+  const pErr = palierText === "" ? null : palierError(palier);
+  const brandName = data.brands.find((b) => b.id === brandId)?.name ?? "";
+  const pickedSet = new Set(pickedIds);
+  const shownProducts = (productQ.trim() ? data.products.filter((p) => normKey(p.name).includes(normKey(productQ))) : data.products)
+    .slice().sort((a, b) => Number(pickedSet.has(b.productId)) - Number(pickedSet.has(a.productId)));
+  const giftWords = gifts.map((g) => `${g.qty} ${(g.itemId ? data.items.find((i) => i.id === g.itemId)?.name : g.newName) || "gift"}`).join(" + ");
   const client = data.wholesalers.find((w) => w.id === clientId) ?? null;
   const foundClients = clientQ.length >= 2 ? data.wholesalers.filter((w) => normKey(w.name).includes(normKey(clientQ)) || normKey(w.city ?? "").includes(normKey(clientQ))).slice(0, 8) : data.wholesalers.slice(0, 8);
   const usedItems = new Set(gifts.map((g) => g.itemId).filter(Boolean));
-  const canSave = !!clientId && !!brandId && productIds.length > 0 && gifts.length > 0 && targetN >= palier && !pErr && !busy;
+  const canSave = !!clientId && !!brandId && productIds.length > 0 && gifts.length > 0 && palier > 0 && targetN >= palier && !pErr && !busy;
   const red = pricing?.light.light === "ROUGE";
 
   async function save(submit: boolean) {
@@ -271,37 +285,62 @@ export function OfferEditScreen() {
       <section>
         <span className="label block mb-1.5">Marque</span>
         <div className="flex flex-wrap gap-2">
-          {data.brands.map((b) => <button key={b.id} type="button" onClick={() => { if (b.id !== brandId) { setBrandId(b.id); setProductIds([]); setGifts([]); } }} className={clsx("min-h-11 px-3.5 rounded-full border text-[14px] font-medium", brandId === b.id ? "bg-accent text-white border-accent" : "bg-surface border-line text-ink-2")}>{b.name}</button>)}
+          {data.brands.map((b) => <button key={b.id} type="button" onClick={() => { if (b.id !== brandId) { setBrandId(b.id); setProductMode("ALL"); setPickedIds([]); setProductQ(""); setGifts([]); } }} className={clsx("min-h-11 px-3.5 rounded-full border text-[14px] font-medium", brandId === b.id ? "bg-accent text-white border-accent" : "bg-surface border-line text-ink-2")}>{b.name}</button>)}
         </div>
       </section>
 
       {brandId && (
         <section>
-          <div className="flex items-baseline justify-between"><span className="label block mb-1.5">Produits de l&apos;offre (palier sur produits mélangés)</span>
-            {data.products.length > 1 && <button type="button" onClick={() => setProductIds(productIds.length === data.products.length ? [] : data.products.map((p) => p.productId))} className="text-[12.5px] text-accent min-h-9">{productIds.length === data.products.length ? "Aucun" : "Tous"}</button>}</div>
-          <div className="flex flex-wrap gap-1.5">
-            {data.products.map((p) => (
-              <button key={p.productId} type="button" onClick={() => setProductIds((l) => (l.includes(p.productId) ? l.filter((x) => x !== p.productId) : [...l, p.productId]))} className={clsx("min-h-10 px-3 rounded-full border text-[13px]", productIds.includes(p.productId) ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
-                {p.name}<span className="opacity-70"> · {p.pph === null ? "PPH —" : mad(p.pph)}</span>
-              </button>
-            ))}
-            {data.products.length === 0 && <p className="text-[13px] text-muted">Aucun produit actif pour cette marque.</p>}
+          <span className="label block mb-1.5">Produits concernés</span>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setProductMode("ALL")} className={clsx("min-h-12 px-3 rounded-xl border text-[14px] font-medium text-left", productMode === "ALL" ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
+              Toute la gamme {brandName}<span className="block text-[12px] font-normal opacity-75">{data.products.length} produit{data.products.length > 1 ? "s" : ""}, mélangés</span>
+            </button>
+            <button type="button" onClick={() => { if (productMode !== "PICK") { setProductMode("PICK"); setPickedIds([]); } }} className={clsx("min-h-12 px-3 rounded-xl border text-[14px] font-medium text-left", productMode === "PICK" ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
+              Certains produits<span className="block text-[12px] font-normal opacity-75">{productMode === "PICK" ? `${pickedIds.length} choisi${pickedIds.length > 1 ? "s" : ""}` : "à cocher"}</span>
+            </button>
           </div>
+          {productMode === "PICK" && (
+            <div className="mt-2 space-y-1.5">
+              <input value={productQ} onChange={(e) => setProductQ(e.target.value)} placeholder="Chercher un produit…" aria-label="Chercher un produit" className="input h-11 text-[15px]" />
+              <ul className="rounded-xl border border-line divide-y divide-line bg-surface max-h-80 overflow-y-auto">
+                {shownProducts.map((p) => {
+                  const on = pickedSet.has(p.productId);
+                  return (
+                    <li key={p.productId}>
+                      <label className="flex items-center gap-3 px-3 min-h-12 py-2 cursor-pointer">
+                        <input type="checkbox" checked={on} onChange={() => setPickedIds((l) => (on ? l.filter((x) => x !== p.productId) : [...l, p.productId]))} className="h-5 w-5 shrink-0" />
+                        <span className="min-w-0 flex-1 text-[14px] leading-snug">{p.name}</span>
+                        <span className="text-[12px] text-muted num shrink-0">{p.pph === null ? "PPH —" : mad(p.pph)}</span>
+                      </label>
+                    </li>
+                  );
+                })}
+                {shownProducts.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">{data.products.length ? "Aucun produit ne correspond." : "Aucun produit actif pour cette marque."}</li>}
+              </ul>
+            </div>
+          )}
+          {productMode === "ALL" && data.products.length === 0 && dataBrand === brandId && <p className="mt-1.5 text-[13px] text-muted">Aucun produit actif pour cette marque.</p>}
         </section>
       )}
 
-      <section className="grid grid-cols-2 gap-2">
-        <div>
-          <span className="label block mb-1">Palier (achetés)</span>
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={() => setPalier((p) => Math.max(step, p - step))} className="h-12 w-12 rounded-xl border border-line bg-surface text-[18px]" aria-label="Palier plus petit">−</button>
-            <div className="input h-12 flex-1 flex items-center justify-center text-[17px] font-semibold">{palier}</div>
-            <button type="button" onClick={() => setPalier((p) => p + step)} className="h-12 w-12 rounded-xl bg-accent text-white text-[18px]" aria-label="Palier plus grand">+</button>
-          </div>
+      <section>
+        <span className="label block mb-1">Palier : combien d&apos;unités achetées pour un gift ?</span>
+        <div className="flex flex-wrap gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+            <button key={n} type="button" onClick={() => setPalierText(String(n))} className={clsx("h-11 w-11 rounded-xl border text-[15px] font-semibold", palier === n ? "bg-accent text-white border-accent" : "bg-surface border-line text-ink-2")}>{n}</button>
+          ))}
+          <input value={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(palier) ? "" : palierText} onChange={(e) => setPalierText(e.target.value.replace(/\D/g, "").slice(0, 3))} inputMode="numeric" placeholder="autre" aria-label="Autre palier" className="input h-11 w-20 text-center text-[15px]" />
         </div>
-        <label className="block"><span className="label block mb-1">Objectif (unités)</span><input value={target} onChange={(e) => setTarget(e.target.value.replace(/\D/g, ""))} inputMode="numeric" className="input h-12 text-[17px] font-semibold" aria-label="Objectif en unités" /></label>
+        {palier > 0 && !pErr && <p className="mt-1.5 text-[13.5px] text-ink-2">{palier} acheté{palier > 1 ? "s" : ""} = {giftWords || "le gift choisi plus bas"} offert{gifts.length > 1 || gifts.some((g) => g.qty > 1) ? "s" : ""}</p>}
+        {pErr && <p className="mt-1.5 text-[12.5px] text-red">{pErr}</p>}
       </section>
-      {pErr && <p className="text-[12.5px] text-red -mt-2">{pErr}</p>}
+
+      <label className="block">
+        <span className="label block mb-1">Objectif de ventes pendant l&apos;offre (unités)</span>
+        <input value={target} onChange={(e) => setTarget(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="ex. 30" className="input h-12 text-[17px] font-semibold" aria-label="Objectif de ventes en unités" />
+        <span className="block mt-1 text-[12px] text-muted">Combien d&apos;unités le grossiste doit vendre. Ce chiffre sert à calculer combien de gifts déposer et ce que coûte l&apos;offre.</span>
+      </label>
 
       {brandId && (
         <section>
@@ -347,15 +386,30 @@ export function OfferEditScreen() {
 
       {pricing && (
         <section className="card p-3 space-y-2">
-          <div className="label">Chiffrage</div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-surface-2 p-2.5"><div className="text-[11.5px] text-muted">Dotation</div><div className="text-[18px] font-semibold num">{pricing.p.dotationTotal} gift{pricing.p.dotationTotal > 1 ? "s" : ""}</div><div className="text-[11.5px] text-muted">{pricing.p.paliers} paliers</div></div>
-            <div className="rounded-xl bg-surface-2 p-2.5"><div className="text-[11.5px] text-muted">Part gift / PPH</div><div className={clsx("text-[18px] font-semibold num", pricing.p.giftPctPph !== null && pricing.p.giftPctPph > data.thresholds.maxGiftPctPph ? "text-red" : "text-ink")}>{pct(pricing.p.giftPctPph)}</div><div className="text-[11.5px] text-muted">règle ≤ {data.thresholds.maxGiftPctPph} %</div></div>
-          </div>
-          <Row k="Coût des gifts" v={mad(pricing.p.giftCost)} />
-          <Row k="Primes téléphonistes" v={mad(pricing.p.primeCost)} />
-          <Row k="Coût total" v={mad(pricing.p.total)} strong />
-          <Row k="Coût par unité écoulée" v={mad(pricing.p.costPerUnit, 2)} />
+          <div className="label">Chiffrage, si l&apos;objectif est atteint</div>
+          {targetN <= 0 || palier <= 0 ? (
+            <p className="text-[13px] text-muted">Indiquez le palier et l&apos;objectif de ventes : le calcul s&apos;affiche ici.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-surface-2 p-2.5"><div className="text-[11.5px] text-muted">Gifts à déposer</div><div className="text-[18px] font-semibold num">{pricing.p.dotationTotal}</div><div className="text-[11.5px] text-muted">{targetN} ÷ {palier} = {pricing.p.paliers} palier{pricing.p.paliers > 1 ? "s" : ""}</div></div>
+                <div className="rounded-xl bg-surface-2 p-2.5"><div className="text-[11.5px] text-muted">Coût total de l&apos;offre</div><div className="text-[18px] font-semibold num">{mad(pricing.p.total)}</div><div className="text-[11.5px] text-muted">{pricing.p.costPerUnit === null ? "—" : `${mad(pricing.p.costPerUnit, 2)} par unité vendue`}</div></div>
+              </div>
+              {/* Le calcul, ligne par ligne : ce qui fait le coût total. */}
+              <div className="rounded-xl border border-line px-3 py-2 text-[13px] text-ink-2 space-y-1">
+                <div>Objectif {targetN} unités ÷ palier de {palier} = <b className="text-ink">{pricing.p.paliers} fois</b> le palier atteint.</div>
+                {pricing.ginputs.map((g) => (
+                  <div key={g.key}>
+                    {pricing.p.paliers} × {g.qtyPerPalier} {g.name} = <b className="text-ink">{pricing.p.dotation[g.key] ?? 0} à déposer</b>
+                    {g.unitCost !== null ? <> × {mad(g.unitCost, 2)} = <b className="text-ink">{mad((pricing.p.dotation[g.key] ?? 0) * g.unitCost)}</b></> : <span className="text-orange"> · prix d&apos;achat inconnu</span>}
+                  </div>
+                ))}
+                {pricing.p.primeCost > 0 && <div>Primes téléphonistes : {pricing.p.paliers} × {mad(amount(prime) ?? 0)} = <b className="text-ink">{mad(pricing.p.primeCost)}</b></div>}
+                <div className="pt-1 border-t border-line">Coût total = gifts {mad(pricing.p.giftCost)}{pricing.p.primeCost > 0 ? ` + primes ${mad(pricing.p.primeCost)}` : ""} = <b className="text-ink">{mad(pricing.p.total)}</b>{pricing.p.costPerUnit !== null ? <>, soit {mad(pricing.p.costPerUnit, 2)} par unité vendue ({mad(pricing.p.total)} ÷ {targetN}).</> : "."}</div>
+              </div>
+              <Row k="Part du gift dans le PPH" v={<span className={clsx(pricing.p.giftPctPph !== null && pricing.p.giftPctPph > data.thresholds.maxGiftPctPph ? "text-red font-semibold" : "")}>{pct(pricing.p.giftPctPph)} <span className="text-[11.5px] text-muted">(règle ≤ {data.thresholds.maxGiftPctPph} %)</span></span>} />
+            </>
+          )}
           <Row k="Marge COMANET restante / unité" v={data.seeMargins ? <>{mad(pricing.p.worstMargin, 2)}{pricing.p.margins.length > 1 ? <span className="text-[11.5px] text-muted"> (produit le moins favorable)</span> : null}</> : <span className="text-muted">réservé</span>} />
           {pricing.p.pphRef && productIds.length > 1 && <p className="text-[11.5px] text-muted">Part calculée sur le PPH le plus bas : {pricing.p.pphRef.name} ({mad(pricing.p.pphRef.pph, 2)}).</p>}
           <LightBox light={pricing.light.light} reasons={pricing.light.reasons} />
@@ -379,7 +433,7 @@ export function OfferEditScreen() {
       {msg && <div className="rounded-xl bg-red-soft border border-red/30 px-3 py-2 text-[13.5px] text-red">{msg}</div>}
       <button type="button" disabled={!canSave || (red && !redReason.trim())} onClick={() => void save(true)} className="btn-primary w-full h-14 text-[16px] disabled:opacity-50">{busy ? "Envoi…" : "Demander la validation"}</button>
       <button type="button" disabled={!canSave} onClick={() => void save(false)} className="btn-secondary w-full h-12 text-[15px] disabled:opacity-50">Enregistrer le brouillon</button>
-      {!canSave && !busy && <p className="text-[12.5px] text-muted -mt-2">Grossiste, marque, au moins un produit et un gift, objectif au moins égal au palier.</p>}
+      {!canSave && !busy && <p className="text-[12.5px] text-muted -mt-2">À remplir : grossiste, marque, produits, palier, au moins un gift et un objectif de ventes au moins égal au palier.</p>}
     </div>
   );
 }

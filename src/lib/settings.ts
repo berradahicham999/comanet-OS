@@ -124,8 +124,6 @@ export type WholesaleOfferSettings = {
   maxGiftPctPph: number;
   /** Au-delà de N % du PPH : feu rouge, motif obligatoire pour soumettre. */
   redGiftPctPph: number;
-  /** Le palier (unités achetées) est un multiple de ce pas. */
-  palierStep: number;
   /** Plafond mensuel par responsable (MAD, coût prévu des offres validées dont le début tombe dans le mois). Clé : identifiant du compte. */
   monthlyCaps: Record<string, number>;
   /** Plafond appliqué à un responsable absent de `monthlyCaps` ; `null` = aucun plafond. */
@@ -141,7 +139,6 @@ export type WholesaleOfferSettings = {
 export const DEFAULT_WHOLESALE_OFFERS: WholesaleOfferSettings = {
   maxGiftPctPph: 6,
   redGiftPctPph: 8,
-  palierStep: 3,
   monthlyCaps: {},
   defaultMonthlyCap: null,
   dotationGapAlertPct: 10,

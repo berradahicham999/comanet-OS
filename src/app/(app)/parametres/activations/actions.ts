@@ -116,7 +116,7 @@ export async function deleteTemplate(fd: FormData) {
 }
 
 /**
- * Animation grossiste : `settings.wholesaleOffers` (règle gift / PPH, feu rouge, pas du palier, plafonds mensuels par
+ * Animation grossiste : `settings.wholesaleOffers` (règle gift / PPH, feu rouge, plafonds mensuels par
  * personne, seuil d'écart de dotation, poste des primes). Plafond vide = aucun plafond.
  */
 export async function saveWholesaleSettings(fd: FormData) {
@@ -135,7 +135,6 @@ export async function saveWholesaleSettings(fd: FormData) {
   const defN = def === null ? null : Number(def.replace(/\s/g, "").replace(",", "."));
   await saveSettings({ ...cur, wholesaleOffers: {
     maxGiftPctPph: maxPct, redGiftPctPph: redPct,
-    palierStep: Math.max(1, int(fd, "palierStep", w.palierStep)),
     monthlyCaps: caps,
     defaultMonthlyCap: defN !== null && Number.isFinite(defN) && defN >= 0 ? defN : null,
     dotationGapAlertPct: Math.max(0, num(fd, "dotationGapAlertPct", w.dotationGapAlertPct)),

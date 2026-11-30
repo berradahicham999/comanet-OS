@@ -259,10 +259,10 @@ export type OfferInput = {
   note?: string | null;
 };
 
-async function checkInput(input: OfferInput, s: WholesaleOfferSettings) {
+async function checkInput(input: OfferInput) {
   if (!ISO_DATE.test(input.startDate) || !ISO_DATE.test(input.endDate)) throw new OfferError("Dates invalides.");
   if (input.endDate < input.startDate) throw new OfferError("La date de fin précède la date de début.");
-  const pe = palierError(Math.round(input.palierBuy), s.palierStep);
+  const pe = palierError(Math.round(input.palierBuy));
   if (pe) throw new OfferError(pe);
   if (!Number.isInteger(input.targetUnits) || input.targetUnits <= 0) throw new OfferError("L'objectif doit être un nombre d'unités positif.");
   if (input.targetUnits < input.palierBuy) throw new OfferError("L'objectif est inférieur au palier : aucune dotation possible.");
@@ -306,7 +306,7 @@ export async function saveOffer(input: OfferInput, viewer?: OfferViewer): Promis
     const done = (await db.execute<{ id: string; light: Light | null }>(sql`select id::text, light from wholesale_offers where client_event_id = ${input.clientEventId}`)).rows[0];
     if (done) return { id: done.id, light: done.light };
   }
-  const { productIds } = await checkInput(input, settings);
+  const { productIds } = await checkInput(input);
   const id = await db.transaction(async (tx) => {
     let offerId = input.id ?? null;
     if (offerId) {
@@ -1078,7 +1078,7 @@ export async function moulinetteData(clientId: string | null, brandId: string | 
   const s = (await getSettings()).wholesaleOffers;
   return {
     today: iso(today()),
-    thresholds: { maxGiftPctPph: s.maxGiftPctPph, redGiftPctPph: s.redGiftPctPph, palierStep: s.palierStep, dotationGapAlertPct: s.dotationGapAlertPct },
+    thresholds: { maxGiftPctPph: s.maxGiftPctPph, redGiftPctPph: s.redGiftPctPph, dotationGapAlertPct: s.dotationGapAlertPct },
     wholesalers: wholesalers.rows, brands: brands.rows,
     products: products.map((p) => ({ productId: p.productId, name: p.name, pph: p.pph, costPrice: v.seeMargins ? p.costPrice : null, netPrice: v.seeMargins ? p.netPrice : null })),
     items: items.rows.map((i) => ({ id: i.id, name: i.name, brandId: i.brand_id, category: i.category, stock: Number(i.stock), unitCost: Number(i.cost) })),

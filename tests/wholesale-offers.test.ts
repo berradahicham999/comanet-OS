@@ -29,12 +29,11 @@ describe("dotation", () => {
   test("deux gifts par palier", () => {
     assert.equal(dotationPlan(30, 3, [{ key: "g1", qtyPerPalier: 2 }]).perGift.g1, 20);
   });
-  test("palier : multiple du pas réglé", () => {
-    assert.equal(palierError(3, 3), null);
-    assert.equal(palierError(6, 3), null);
-    assert.match(palierError(4, 3)!, /multiple de 3/);
-    assert.match(palierError(0, 3)!, /entier/);
-    assert.equal(palierError(4, 1), null);
+  test("palier libre de 1 à 100", () => {
+    for (const p of [1, 2, 3, 4, 5, 7, 10]) assert.equal(palierError(p), null);
+    assert.match(palierError(0)!, /entier/);
+    assert.match(palierError(2.5)!, /entier/);
+    assert.match(palierError(101)!, /100/);
   });
 });
 
@@ -213,7 +212,6 @@ describe("plafond, statut, réglages", () => {
     assert.equal(DEFAULT_SETTINGS.wholesaleOffers.maxGiftPctPph, 6);
     const m = mergeSettings({ wholesaleOffers: { maxGiftPctPph: 5 } } as never);
     assert.equal(m.wholesaleOffers.maxGiftPctPph, 5);
-    assert.equal(m.wholesaleOffers.palierStep, 3);
     assert.deepEqual(m.wholesaleOffers.monthlyCaps, {});
   });
 });
