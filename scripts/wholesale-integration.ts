@@ -75,6 +75,19 @@ async function main() {
   assert.equal(light, "VERT");
   ok("moulinette : dotation 10, coût 200 MAD, 4,17 % du PPH, feu vert (recalcul serveur, création idempotente)");
 
+  // 1 bis. Multimarque : produits de deux marques, la marque principale porte le budget ; elle doit être celle d'un produit.
+  const brand2 = await one<{ id: string }>(sql`insert into brands (name, slug) values (${"Gamarde " + tag}, ${"gamarde-" + tag.toLowerCase()}) returning id::text as id`);
+  const prod2 = await one<{ id: string }>(sql`insert into products (name, name_key, brand_id, price_wholesale, cost_price, tax_rate_key) values (${"GAMARDE SPF " + tag}, ${"GAMARDE SPF " + tag}, ${brand2.id}::uuid, 90, 30, 'TVA20') returning id::text as id`);
+  await refused("marque principale sans produit", () => W.saveOffer({ ...base, brandId: brand2.id }, vSara), /marque principale/);
+  const { id: multiId } = await W.saveOffer({ ...base, productIds: [prod.id, prod2.id] }, vSara);
+  const multi = (await W.listOffers({}, vSara)).find((r) => r.id === multiId)!;
+  assert.equal(multi.brand, `Auracos ${tag} + Gamarde ${tag}`, "marques de l'offre, la principale en tête");
+  assert.ok((await W.listOffers({ brandId: brand2.id }, vHicham)).some((r) => r.id === multiId), "filtre par marque secondaire");
+  const mo = await one<{ gift_pct_pph: string }>(sql`select gift_pct_pph::text from wholesale_offers where id = ${multiId}::uuid`);
+  assert.equal(Number(mo.gift_pct_pph), 5.56, "part gift / PPH sur le PPH le plus bas (90)");
+  await W.deleteOfferDraft(multiId, vSara);
+  ok("multimarque : Auracos + Gamarde dans une offre, part sur le PPH le plus bas (5,56 %), marque principale contrôlée");
+
   // 2. Au-dessus de 6 % : alerte ; au-dessus du seuil rouge : motif obligatoire.
   const { id: richId, light: richLight } = await W.saveOffer({ ...base, gifts: [{ newName: `Pochette luxe ${tag}`, newUnitCost: 40, qtyPerPalier: 1 }] }, vSara);
   assert.equal(richLight, "ROUGE");

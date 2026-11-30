@@ -125,6 +125,10 @@ function isOwner(o: { responsibleId: string; createdById: string | null }, userI
   return o.responsibleId === userId || o.createdById === userId;
 }
 
+/** Marques d'une offre, la principale en tête (« Auracos + Gamarde ») : multimarque quand les produits viennent de plusieurs marques. */
+const offerBrandsSql = sql`(select string_agg(b2.name, ' + ' order by (b2.id = o.brand_id) desc, b2.name) from brands b2
+  where b2.id = o.brand_id or b2.id in (select p.brand_id from wholesale_offer_products wp join products p on p.id = wp.product_id where wp.offer_id = o.id))`;
+
 /* ------------------------------------------------------------------ */
 /* Lecture des données de chiffrage                                     */
 /* ------------------------------------------------------------------ */
@@ -259,7 +263,12 @@ export type OfferInput = {
   note?: string | null;
 };
 
-async function checkInput(input: OfferInput) {
+/**
+ * Contrôle d'une moulinette. Multimarque : les produits peuvent venir de plusieurs marques (palier sur produits mélangés) ;
+ * `brandId` est la marque principale, celle qui porte le budget, les primes et la validation, et doit être l'une d'elles.
+ * `allowedBrands` : marques assignées au compte (`null` = toutes).
+ */
+async function checkInput(input: OfferInput, allowedBrands: string[] | null) {
   if (!ISO_DATE.test(input.startDate) || !ISO_DATE.test(input.endDate)) throw new OfferError("Dates invalides.");
   if (input.endDate < input.startDate) throw new OfferError("La date de fin précède la date de début.");
   const pe = palierError(Math.round(input.palierBuy));
@@ -277,9 +286,10 @@ async function checkInput(input: OfferInput) {
   const prods = await productPrices(db, input.clientId, productIds);
   if (prods.length !== productIds.length) throw new OfferError("Produit introuvable.");
   for (const p of prods) {
-    if (p.brandId !== input.brandId) throw new OfferError(`${p.name} n'est pas un produit de la marque choisie.`);
+    if (allowedBrands && (!p.brandId || !allowedBrands.includes(p.brandId))) throw new OfferError(`${p.name} : marque hors de vos marques assignées.`);
     if (!p.active) throw new OfferError(`${p.name} est archivé.`);
   }
+  if (!prods.some((p) => p.brandId === input.brandId)) throw new OfferError("La marque principale doit être celle d'au moins un produit de l'offre.");
   if (!input.gifts.length) throw new OfferError("Choisissez au moins un gift.");
   const itemIds = input.gifts.map((g) => g.inventoryItemId).filter((x): x is string => !!x);
   if (new Set(itemIds).size !== itemIds.length) throw new OfferError("Le même gift est choisi deux fois.");
@@ -306,7 +316,7 @@ export async function saveOffer(input: OfferInput, viewer?: OfferViewer): Promis
     const done = (await db.execute<{ id: string; light: Light | null }>(sql`select id::text, light from wholesale_offers where client_event_id = ${input.clientEventId}`)).rows[0];
     if (done) return { id: done.id, light: done.light };
   }
-  const { productIds } = await checkInput(input);
+  const { productIds } = await checkInput(input, v.access.scope === "ALL" || !v.access.brandIds.length ? null : v.access.brandIds);
   const id = await db.transaction(async (tx) => {
     let offerId = input.id ?? null;
     if (offerId) {
@@ -550,6 +560,9 @@ async function ensureActivation(id: string, actor: Actor): Promise<string | null
     select c.name as client, c.city, b.name as brand from clients c, brands b where c.id = ${o.clientId}::uuid and b.id = ${o.brandId}::uuid`)).rows[0];
   const gifts = await giftInputs(db, await db.select().from(wholesaleOfferGifts).where(eq(wholesaleOfferGifts.offerId, id)));
   const productIds = (await db.select({ p: wholesaleOfferProducts.productId }).from(wholesaleOfferProducts).where(eq(wholesaleOfferProducts.offerId, id))).map((r) => r.p);
+  // Multimarque : l'opération est rattachée à toutes les marques des produits (la principale en tête).
+  const productBrands = (await db.execute<{ b: string }>(sql`select distinct brand_id::text as b from products where id = any(${pgArray(productIds)}) and brand_id is not null`)).rows.map((r) => r.b);
+  const linkBrands = [o.brandId, ...productBrands.filter((b) => b !== o.brandId)];
   const offerKey = refs.costItems.find((c) => c.active && c.reflectsExpense === false)?.key ?? null;
   const primeKey = refs.costItems.find((c) => c.active && c.key === s.primeCostItemKey)?.key ?? null;
   const lines: { costItemKey: string; label: string; planned: number; brandId: string | null; sort: number }[] = [];
@@ -565,7 +578,7 @@ async function ensureActivation(id: string, actor: Actor): Promise<string | null
       city: info?.city ?? null, place: info?.client ?? null, responsibleId: o.responsibleId, offerLabel: offerText.slice(0, 200),
       description: `Offre grossiste v${o.version} : objectif ${o.targetUnits} unités, ${offerText}.`, plannedMaterials: [],
     },
-    links: { brandIds: [o.brandId], productIds, clientIds: [o.clientId] },
+    links: { brandIds: linkBrands, productIds, clientIds: [o.clientId] },
     budgetLines: lines,
     checklist: type.defaultChecklist.map((label, i) => ({ label, sort: i })),
     historyComment: "Création par la validation d'une offre grossiste",
@@ -984,7 +997,7 @@ export async function getOffer(id: string, viewer?: OfferViewer | null): Promise
   const owner = isOwner(o, v.actor.id);
   if (!v.seeAll && !validator && !owner) return null;
   const info = (await db.execute<{ client: string; city: string | null; brand: string; resp: string; decided: string | null }>(sql`
-    select c.name as client, c.city, b.name as brand, r.name as resp, d.name as decided from wholesale_offers o join clients c on c.id = o.client_id join brands b on b.id = o.brand_id
+    select c.name as client, c.city, ${offerBrandsSql} as brand, r.name as resp, d.name as decided from wholesale_offers o join clients c on c.id = o.client_id
     join users r on r.id = o.responsible_id left join users d on d.id = o.decided_by_id where o.id = ${id}::uuid`)).rows[0];
   const context = await offerContext({ clientId: o.clientId, brandId: o.brandId, responsibleId: o.responsibleId, startDate: o.startDate, excludeOfferId: o.id });
   const status = o.status as OfferStatus;
@@ -1022,7 +1035,7 @@ export async function listOffers(f: { clientId?: string | null; brandId?: string
   if (!v) return [];
   const own = !v.seeAll || f.mine;
   const rows = (await db.execute<Record<string, unknown>>(sql`
-    select o.id::text, o.version, o.status, c.name as client, o.client_id::text as client_id, b.name as brand, o.brand_id::text as brand_id, u.name as responsible,
+    select o.id::text, o.version, o.status, c.name as client, o.client_id::text as client_id, ${offerBrandsSql} as brand, o.brand_id::text as brand_id, u.name as responsible,
       o.start_date::text as start_date, o.end_date::text as end_date, o.palier_buy, o.target_units, o.planned_total::text as planned_total, o.gift_pct_pph::text as gift_pct,
       o.light, o.verdict, o.real_prime_cost::text as real_prime, o.planned_prime_cost::text as planned_prime,
       (select string_agg(coalesce(i.name, g.new_name) || ' ×' || g.qty_per_palier, ', ' order by g.sort) from wholesale_offer_gifts g left join inventory_items i on i.id = g.inventory_item_id where g.offer_id = o.id) as gifts,
@@ -1034,11 +1047,11 @@ export async function listOffers(f: { clientId?: string | null; brandId?: string
           select sum((l->>'quantity')::int) as q from wholesale_offer_dotations d, jsonb_array_elements(d.lines) l where d.offer_id = o.id and d.status = 'LIVREE' and l->>'giftId' = g.id::text
         ) dl on true where g.offer_id = o.id) as real_gift,
       exists (select 1 from wholesale_offer_dotations d where d.offer_id = o.id and d.kind = 'REASSORT' and d.status = 'DEMANDEE') as pending_reassort
-    from wholesale_offers o join clients c on c.id = o.client_id join brands b on b.id = o.brand_id join users u on u.id = o.responsible_id
+    from wholesale_offers o join clients c on c.id = o.client_id join users u on u.id = o.responsible_id
     where true
     ${own ? sql`and (o.responsible_id = ${v.actor.id}::uuid or o.created_by_id = ${v.actor.id}::uuid)` : sql``}
     ${f.clientId ? sql`and o.client_id = ${f.clientId}::uuid` : sql``}
-    ${f.brandId ? sql`and o.brand_id = ${f.brandId}::uuid` : sql``}
+    ${f.brandId ? sql`and (o.brand_id = ${f.brandId}::uuid or exists (select 1 from wholesale_offer_products wp join products p on p.id = wp.product_id where wp.offer_id = o.id and p.brand_id = ${f.brandId}::uuid))` : sql``}
     ${f.itemId ? sql`and exists (select 1 from wholesale_offer_gifts g where g.offer_id = o.id and g.inventory_item_id = ${f.itemId}::uuid)` : sql``}
     ${f.status === "ACTIVES" ? sql`and o.status in ('BROUILLON', 'SOUMISE', 'VALIDEE', 'EN_COURS')` : f.status ? sql`and o.status = ${f.status}` : sql``}
     order by case o.status when 'SOUMISE' then 0 when 'EN_COURS' then 1 when 'VALIDEE' then 2 when 'BROUILLON' then 3 else 4 end, o.start_date desc
@@ -1056,7 +1069,10 @@ export async function listOffers(f: { clientId?: string | null; brandId?: string
   });
 }
 
-/** Ce que la moulinette propose : grossistes, marques, produits (prix selon le grossiste), gifts du stock Matériel. */
+/**
+ * Ce que la moulinette propose : grossistes, marques, produits de TOUTES les marques du compte (multimarque, prix selon le
+ * grossiste), gifts de tout le stock Matériel. `brandId` = marque principale, pour le contexte (budget, dernier achat).
+ */
 export async function moulinetteData(clientId: string | null, brandId: string | null, viewer?: OfferViewer | null) {
   const v = viewer ?? (await offerViewer());
   if (!v || !v.canCreate) throw new OfferError("Accès refusé.");
@@ -1067,20 +1083,20 @@ export async function moulinetteData(clientId: string | null, brandId: string | 
     db.execute<{ id: string; name: string }>(sql`select id::text, name from brands where active and merged_into_id is null ${brandIds ? sql`and id = any(${pgArray(brandIds)})` : sql``} order by name`),
     db.execute<{ id: string; name: string; brand_id: string | null; category: string; stock: number; cost: string }>(sql`
       select i.id::text, i.name, i.brand_id::text, i.category_key as category, i.stock, i.unit_cost::text as cost from inventory_items i
-      where i.active ${brandId ? sql`and (i.brand_id is null or i.brand_id = ${brandId}::uuid)` : sql``} order by i.name`),
+      where i.active order by i.name`),
   ]);
-  let products: (ProductPrice & { brandId: string | null; active: boolean })[] = [];
-  if (brandId) {
-    const ids = (await db.execute<{ id: string }>(sql`select id::text from products where brand_id = ${brandId}::uuid and active order by name`)).rows.map((r) => r.id);
-    products = clientId ? await productPrices(db, clientId, ids) : await productPrices(db, "00000000-0000-0000-0000-000000000000", ids);
-  }
+  const ids = (await db.execute<{ id: string }>(sql`
+    select p.id::text from products p join brands b on b.id = p.brand_id
+    where p.active and b.active and b.merged_into_id is null ${brandIds ? sql`and p.brand_id = any(${pgArray(brandIds)})` : sql``}
+    order by b.name, p.name`)).rows.map((r) => r.id);
+  const products = await productPrices(db, clientId ?? "00000000-0000-0000-0000-000000000000", ids);
   const context = clientId && brandId ? await offerContext({ clientId, brandId, responsibleId: v.actor.id, startDate: iso(today()) }) : null;
   const s = (await getSettings()).wholesaleOffers;
   return {
     today: iso(today()),
     thresholds: { maxGiftPctPph: s.maxGiftPctPph, redGiftPctPph: s.redGiftPctPph, dotationGapAlertPct: s.dotationGapAlertPct },
     wholesalers: wholesalers.rows, brands: brands.rows,
-    products: products.map((p) => ({ productId: p.productId, name: p.name, pph: p.pph, costPrice: v.seeMargins ? p.costPrice : null, netPrice: v.seeMargins ? p.netPrice : null })),
+    products: products.map((p) => ({ productId: p.productId, brandId: p.brandId, name: p.name, pph: p.pph, costPrice: v.seeMargins ? p.costPrice : null, netPrice: v.seeMargins ? p.netPrice : null })),
     items: items.rows.map((i) => ({ id: i.id, name: i.name, brandId: i.brand_id, category: i.category, stock: Number(i.stock), unitCost: Number(i.cost) })),
     context, seeMargins: v.seeMargins,
   };

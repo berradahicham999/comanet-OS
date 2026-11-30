@@ -430,7 +430,8 @@ brouillon de commande hors connexion (`ORDER_DRAFT` : BROUILLON au prix public e
 (`settings.mobile.reminderHour`, `stockAlertHour`). Chaque métier a son écran d'accueil (`homePathOf()`) : `/m` reste le point d'entrée du manifest. Reste P3 (scan, adoption, mode sombre, Proposition IA).
 
 **Animation grossiste** (migration 0064, phase 1). Sara monte chez un grossiste (client de type GROSSISTE) une offre par palier
-(« 3 achetés = 1 trousse », produits mélangés de la marque), payée par COMANET. Tables `wholesale_offers` (+ `_products` aux PPH, coûts
+(« 3 achetés = 1 trousse », palier libre de 1 à 100), payée par COMANET. Multimarque : produits mélangés d'une ou plusieurs marques ;
+`brand_id` = marque principale (budget, primes, validation), l'opération est rattachée à toutes les marques des produits. Tables `wholesale_offers` (+ `_products` aux PPH, coûts
 de revient et prix encaissés figés à la validation, `_gifts` au coût figé, `_dotations` initiale et réassorts, `_sales` relevées par
 l'animatrice) ; seul `src/lib/wholesale/offers.ts` les écrit. Cycle BROUILLON → SOUMISE → VALIDEE | REFUSEE | modification demandée
 (retour BROUILLON) → EN_COURS → CLOTUREE ; une offre validée ne se modifie plus (`newVersion()`, `previous_id`). Validation par
