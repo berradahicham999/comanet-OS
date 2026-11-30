@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import Link from "next/link";
 import { db } from "@/db";
 import { requireAccess } from "@/lib/access";
 import { listBrands } from "@/lib/users";
@@ -7,7 +8,7 @@ import { ActivationTypeIcon } from "@/components/activation-type-icon";
 import { activationRefs, listActivationTemplates } from "@/lib/activations/refs";
 import { safeTone } from "@/lib/activations/shared";
 import { getSettings } from "@/lib/settings";
-import { saveType, saveStatus, saveTransition, deleteTransition, saveSimple, deleteRef, saveTemplate, deleteTemplate, saveActivationSettings } from "./actions";
+import { saveType, saveStatus, saveTransition, deleteTransition, saveSimple, deleteRef, saveTemplate, deleteTemplate, saveActivationSettings, saveWholesaleSettings } from "./actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Paramètres — Opérations" };
@@ -98,6 +99,31 @@ export default async function ActivationsSettingsPage() {
             <label className="block"><span className="label block mb-1">« Refaire » si écart ≥ N × coût</span><input name="roiRepeatMin" defaultValue={a.roiRepeatMin} inputMode="decimal" className="input h-9" /></label>
             <label className="block"><span className="label block mb-1">« Refaire » si rythme ≥ +X %</span><input name="roiRepeatMinUpliftPct" defaultValue={a.roiRepeatMinUpliftPct} inputMode="decimal" className="input h-9" /></label>
             <label className="block"><span className="label block mb-1">Article dormant après (j)</span><input name="inventoryDormantDays" defaultValue={a.inventoryDormantDays} inputMode="numeric" className="input h-9" /></label>
+            <div className="col-span-2 sm:col-span-4"><button className="btn-primary btn-sm" type="submit">Enregistrer</button></div>
+          </form>
+        </Card>
+
+        <Card title="Animation grossiste" className="xl:col-span-2">
+          <form action={saveWholesaleSettings} className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[12.5px]">
+            <p className="col-span-2 sm:col-span-4 text-[12.5px] text-muted">Offres par palier chez les grossistes (<Link href="/terrain/offres-grossiste" className="text-accent">Terrain → Offres grossiste</Link>). Feu vert sous la règle gift / PPH, orange au-dessus (ou stock de gifts insuffisant, gift à acheter, budget non défini), rouge au-delà du seuil rouge ou si le budget de la marque ou le plafond mensuel est dépassé : la soumission exige alors un motif.</p>
+            <label className="block"><span className="label block mb-1">Gifts ≤ N % du PPH (règle)</span><input name="maxGiftPctPph" defaultValue={settings.wholesaleOffers.maxGiftPctPph} inputMode="decimal" className="input h-9" /></label>
+            <label className="block"><span className="label block mb-1">Feu rouge au-delà de (%)</span><input name="redGiftPctPph" defaultValue={settings.wholesaleOffers.redGiftPctPph} inputMode="decimal" className="input h-9" /></label>
+            <label className="block"><span className="label block mb-1">Palier : multiple de</span><input name="palierStep" defaultValue={settings.wholesaleOffers.palierStep} inputMode="numeric" className="input h-9" /></label>
+            <label className="block"><span className="label block mb-1">Alerte écart de dotation (%)</span><input name="dotationGapAlertPct" defaultValue={settings.wholesaleOffers.dotationGapAlertPct} inputMode="decimal" className="input h-9" /></label>
+            <label className="block col-span-2"><span className="label block mb-1">Poste des primes téléphonistes</span>
+              <select name="primeCostItemKey" defaultValue={settings.wholesaleOffers.primeCostItemKey} className="select h-9">{refs.costItems.filter((c) => c.active && c.reflectsExpense !== false).map((c) => <option key={c.key} value={c.key}>{c.label} ({c.budgetCategory})</option>)}</select>
+            </label>
+            <label className="block col-span-2"><span className="label block mb-1">Type d&apos;opération créé à la validation</span>
+              <select name="activationTypeKey" defaultValue={settings.wholesaleOffers.activationTypeKey} className="select h-9">{refs.types.filter((t) => t.active).map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>
+            </label>
+            <label className="block col-span-2"><span className="label block mb-1">Plafond mensuel par défaut (MAD)</span><input name="defaultMonthlyCap" defaultValue={settings.wholesaleOffers.defaultMonthlyCap ?? ""} placeholder="aucun" inputMode="decimal" className="input h-9 max-w-40" /></label>
+            <details className="col-span-2 sm:col-span-4 rounded-lg border border-line">
+              <summary className="px-2.5 h-9 flex items-center cursor-pointer text-[13px] font-medium">Plafond mensuel par personne ({Object.keys(settings.wholesaleOffers.monthlyCaps).length} réglé{Object.keys(settings.wholesaleOffers.monthlyCaps).length > 1 ? "s" : ""})</summary>
+              <div className="grid sm:grid-cols-3 gap-2 p-2.5 border-t border-line">
+                <p className="sm:col-span-3 text-[11.5px] text-muted">Coût prévu des offres validées dont le début tombe dans le mois. Vide = plafond par défaut.</p>
+                {users.rows.map((u) => <label key={u.id} className="flex items-center gap-2"><span className="flex-1 truncate">{u.name}</span><input name={`cap:${u.id}`} defaultValue={settings.wholesaleOffers.monthlyCaps[u.id] ?? ""} inputMode="decimal" placeholder="—" className="input h-8 w-28" /></label>)}
+              </div>
+            </details>
             <div className="col-span-2 sm:col-span-4"><button className="btn-primary btn-sm" type="submit">Enregistrer</button></div>
           </form>
         </Card>

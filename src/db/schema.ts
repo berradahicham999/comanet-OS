@@ -4580,3 +4580,182 @@ export const creativePackages = pgTable(
   },
   (t) => [index("creative_packages_concept_idx").on(t.conceptId), index("creative_packages_created_by_idx").on(t.createdById)],
 );
+
+/* ------------------------------------------------------------------ */
+/* Animation grossiste : offres par palier (migration 0064)            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Offre d'animation grossiste : « n produits achetés = gifts offerts », payée par COMANET, présentée par les téléphonistes
+ * du grossiste. La mécanique (palier, valeurs figées, versions, ventes relevées, contrôle de dotation) vit ici ; le budget,
+ * le Command Center et les sorties de matériel passent par l'activation liée (type « Action grossiste », créée à la
+ * validation). Seul `src/lib/wholesale/offers.ts` écrit ces tables ; calculs : `src/lib/wholesale/offer-shared.ts`.
+ * Une offre validée ne se modifie plus : une nouvelle version la remplace (`previous_id`).
+ */
+export const wholesaleOffers = pgTable(
+  "wholesale_offers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    version: integer("version").notNull().default(1),
+    previousId: uuid("previous_id").references((): AnyPgColumn => wholesaleOffers.id, { onDelete: "set null" }),
+    /** Grossiste (client de type GROSSISTE). */
+    clientId: uuid("client_id").notNull().references(() => clients.id, { onDelete: "restrict" }),
+    brandId: uuid("brand_id").notNull().references(() => brands.id, { onDelete: "restrict" }),
+    responsibleId: uuid("responsible_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** BROUILLON → SOUMISE → VALIDEE | REFUSEE (modification demandée = retour BROUILLON) → EN_COURS → CLOTUREE ; REMPLACEE par une nouvelle version. */
+    status: text("status").$type<"BROUILLON" | "SOUMISE" | "VALIDEE" | "REFUSEE" | "EN_COURS" | "CLOTUREE" | "REMPLACEE">().notNull().default("BROUILLON"),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    /** Palier : nombre d'unités achetées (multiple du pas réglé, 3 par défaut) qui déclenche les gifts. */
+    palierBuy: integer("palier_buy").notNull(),
+    targetUnits: integer("target_units").notNull(),
+    /** Prime téléphoniste facultative, en MAD par palier atteint. */
+    primePerPalier: numeric("prime_per_palier", { precision: 12, scale: 2 }),
+    /* Chiffrage recalculé par le serveur à chaque enregistrement (`priceOffer()`), figé à la validation. */
+    plannedGiftCost: numeric("planned_gift_cost", { precision: 14, scale: 2 }),
+    plannedPrimeCost: numeric("planned_prime_cost", { precision: 14, scale: 2 }),
+    plannedTotal: numeric("planned_total", { precision: 14, scale: 2 }),
+    giftPctPph: numeric("gift_pct_pph", { precision: 7, scale: 2 }),
+    light: text("light").$type<"VERT" | "ORANGE" | "ROUGE">(),
+    lightReasons: jsonb("light_reasons").$type<string[]>().notNull().default([]),
+    /** Motif obligatoire d'une offre soumise au feu rouge. */
+    redReason: text("red_reason"),
+    note: text("note"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    /** Dernière décision de la direction : VALIDEE, REFUSEE ou MODIFICATION (retour en brouillon). */
+    decision: text("decision").$type<"VALIDEE" | "REFUSEE" | "MODIFICATION">(),
+    decisionComment: text("decision_comment"),
+    decidedById: uuid("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    activationId: uuid("activation_id").references(() => activations.id, { onDelete: "set null" }),
+    launchedAt: timestamp("launched_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedById: uuid("closed_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** Primes téléphonistes réellement payées (saisies à la clôture). */
+    realPrimeCost: numeric("real_prime_cost", { precision: 14, scale: 2 }),
+    verdict: text("verdict").$type<"RECONDUIRE" | "AJUSTER" | "ARRETER">(),
+    verdictNote: text("verdict_note"),
+    verdictById: uuid("verdict_by_id").references(() => users.id, { onDelete: "set null" }),
+    verdictAt: timestamp("verdict_at", { withTimezone: true }),
+    /** Création rejouée depuis le téléphone : même identifiant, aucune seconde offre. */
+    clientEventId: text("client_event_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("wholesale_offers_client_idx").on(t.clientId),
+    index("wholesale_offers_brand_idx").on(t.brandId),
+    index("wholesale_offers_responsible_idx").on(t.responsibleId, t.startDate),
+    index("wholesale_offers_status_idx").on(t.status),
+    index("wholesale_offers_previous_idx").on(t.previousId),
+    index("wholesale_offers_activation_idx").on(t.activationId),
+    index("wholesale_offers_created_by_idx").on(t.createdById),
+    index("wholesale_offers_decided_by_idx").on(t.decidedById),
+    index("wholesale_offers_closed_by_idx").on(t.closedById),
+    index("wholesale_offers_verdict_by_idx").on(t.verdictById),
+    uniqueIndex("wholesale_offers_client_event_uq").on(t.clientEventId).where(sql`client_event_id is not null`),
+    check("wholesale_offers_palier_ck", sql`${t.palierBuy} > 0`),
+    check("wholesale_offers_target_ck", sql`${t.targetUnits} > 0`),
+    check("wholesale_offers_dates_ck", sql`${t.endDate} >= ${t.startDate}`),
+  ],
+);
+
+/** Produits de l'offre (palier sur produits mélangés de la marque). PPH, coût de revient et prix encaissé figés à la validation. */
+export const wholesaleOfferProducts = pgTable(
+  "wholesale_offer_products",
+  {
+    offerId: uuid("offer_id").notNull().references(() => wholesaleOffers.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "restrict" }),
+    pph: numeric("pph", { precision: 12, scale: 2 }),
+    costPrice: numeric("cost_price", { precision: 12, scale: 2 }),
+    /** Prix encaissé HT (`netSellingPrice()` avec la remise du grossiste), figé. */
+    netPrice: numeric("net_price", { precision: 12, scale: 4 }),
+  },
+  (t) => [primaryKey({ columns: [t.offerId, t.productId] }), index("wholesale_offer_products_product_idx").on(t.productId)],
+);
+
+/**
+ * Gifts de l'offre : un article du stock Matériel, ou un nouveau gift (créé comme article à la validation, à acheter).
+ * `qty_per_palier` gifts de cet article par palier atteint ; coût unitaire figé à la validation ; restants comptés en fin.
+ */
+export const wholesaleOfferGifts = pgTable(
+  "wholesale_offer_gifts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    offerId: uuid("offer_id").notNull().references(() => wholesaleOffers.id, { onDelete: "cascade" }),
+    inventoryItemId: uuid("inventory_item_id").references(() => inventoryItems.id, { onDelete: "restrict" }),
+    isNew: boolean("is_new").notNull().default(false),
+    newName: text("new_name"),
+    newUnitCost: numeric("new_unit_cost", { precision: 12, scale: 2 }),
+    newSupplier: text("new_supplier"),
+    qtyPerPalier: integer("qty_per_palier").notNull().default(1),
+    unitCost: numeric("unit_cost", { precision: 12, scale: 2 }),
+    countedRemaining: integer("counted_remaining"),
+    remainingDestination: text("remaining_destination").$type<"RECUPERES" | "LAISSES">(),
+    sort: integer("sort").notNull().default(0),
+  },
+  (t) => [
+    index("wholesale_offer_gifts_offer_idx").on(t.offerId),
+    index("wholesale_offer_gifts_item_idx").on(t.inventoryItemId),
+    check("wholesale_offer_gifts_article_ck", sql`${t.inventoryItemId} is not null or (${t.isNew} and ${t.newName} is not null)`),
+    check("wholesale_offer_gifts_qty_ck", sql`${t.qtyPerPalier} > 0`),
+  ],
+);
+
+/**
+ * Dotations de gifts chez le grossiste : la dotation initiale (décidée avec l'offre) et chaque réassort (même circuit de
+ * validation). Une dotation livrée porte son BL de matériel (`document_id`), qui fait sortir le stock Matériel.
+ */
+export const wholesaleOfferDotations = pgTable(
+  "wholesale_offer_dotations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    offerId: uuid("offer_id").notNull().references(() => wholesaleOffers.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"INITIALE" | "REASSORT">().notNull(),
+    status: text("status").$type<"DEMANDEE" | "VALIDEE" | "REFUSEE" | "LIVREE" | "ANNULEE">().notNull().default("DEMANDEE"),
+    lines: jsonb("lines").$type<{ giftId: string; quantity: number }[]>().notNull().default([]),
+    reason: text("reason"),
+    requestedById: uuid("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: uuid("decided_by_id").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionComment: text("decision_comment"),
+    documentId: uuid("document_id").references((): AnyPgColumn => salesDocuments.id, { onDelete: "set null" }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("wholesale_offer_dotations_offer_idx").on(t.offerId),
+    index("wholesale_offer_dotations_status_idx").on(t.status),
+    index("wholesale_offer_dotations_document_idx").on(t.documentId),
+    index("wholesale_offer_dotations_requested_by_idx").on(t.requestedById),
+    index("wholesale_offer_dotations_decided_by_idx").on(t.decidedById),
+  ],
+);
+
+/** Ventes relevées par l'animatrice chez le grossiste : une ligne par pharmacie × produit. */
+export const wholesaleOfferSales = pgTable(
+  "wholesale_offer_sales",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    offerId: uuid("offer_id").notNull().references(() => wholesaleOffers.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    pharmacyId: uuid("pharmacy_id").notNull().references(() => clients.id, { onDelete: "restrict" }),
+    productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    giftsGiven: integer("gifts_given").notNull().default(0),
+    photoAssetId: uuid("photo_asset_id").references(() => contentAssets.id, { onDelete: "set null" }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    clientEventId: text("client_event_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("wholesale_offer_sales_offer_idx").on(t.offerId, t.date),
+    index("wholesale_offer_sales_pharmacy_idx").on(t.pharmacyId),
+    index("wholesale_offer_sales_product_idx").on(t.productId),
+    index("wholesale_offer_sales_photo_idx").on(t.photoAssetId),
+    index("wholesale_offer_sales_created_by_idx").on(t.createdById),
+    uniqueIndex("wholesale_offer_sales_client_event_uq").on(t.clientEventId).where(sql`client_event_id is not null`),
+    check("wholesale_offer_sales_qty_ck", sql`${t.quantity} > 0 and ${t.giftsGiven} >= 0`),
+  ],
+);

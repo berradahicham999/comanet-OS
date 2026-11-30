@@ -115,6 +115,37 @@ export async function deleteTemplate(fd: FormData) {
   done();
 }
 
+/**
+ * Animation grossiste : `settings.wholesaleOffers` (règle gift / PPH, feu rouge, pas du palier, plafonds mensuels par
+ * personne, seuil d'écart de dotation, poste des primes). Plafond vide = aucun plafond.
+ */
+export async function saveWholesaleSettings(fd: FormData) {
+  await requireAdmin();
+  const cur = await getSettings();
+  const w = cur.wholesaleOffers;
+  const maxPct = Math.max(0, num(fd, "maxGiftPctPph", w.maxGiftPctPph));
+  const redPct = Math.max(maxPct, num(fd, "redGiftPctPph", w.redGiftPctPph));
+  const caps: Record<string, number> = {};
+  for (const [k, v] of fd.entries()) {
+    const m = /^cap:([0-9a-f-]{36})$/i.exec(k);
+    const n = Number(String(v).replace(/\s/g, "").replace(",", "."));
+    if (m && String(v).trim() !== "" && Number.isFinite(n) && n >= 0) caps[m[1]] = n;
+  }
+  const def = str(fd, "defaultMonthlyCap");
+  const defN = def === null ? null : Number(def.replace(/\s/g, "").replace(",", "."));
+  await saveSettings({ ...cur, wholesaleOffers: {
+    maxGiftPctPph: maxPct, redGiftPctPph: redPct,
+    palierStep: Math.max(1, int(fd, "palierStep", w.palierStep)),
+    monthlyCaps: caps,
+    defaultMonthlyCap: defN !== null && Number.isFinite(defN) && defN >= 0 ? defN : null,
+    dotationGapAlertPct: Math.max(0, num(fd, "dotationGapAlertPct", w.dotationGapAlertPct)),
+    primeCostItemKey: str(fd, "primeCostItemKey") ?? w.primeCostItemKey,
+    activationTypeKey: str(fd, "activationTypeKey") ?? w.activationTypeKey,
+  } });
+  revalidatePath(PAGE);
+  revalidatePath("/terrain/offres-grossiste");
+}
+
 /** Fenêtres de mesure et délais : `settings.activations`, fusion profonde (rien d'autre n'est touché). */
 export async function saveActivationSettings(fd: FormData) {
   await requireAdmin();

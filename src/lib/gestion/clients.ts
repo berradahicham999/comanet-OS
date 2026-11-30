@@ -324,9 +324,13 @@ export async function setLegalEntityActive(clientId: string, id: string, active:
 export const MERGE_MOVED_TABLES = [
   "sales", "animations", "client_stock_readings", "activations", "inventory_movements", "pnl_bulk_sales",
   "client_delivery_addresses", "client_aliases", "client_legal_entities", "prescriptions", "client_visits", "marketing_expenses",
+  "wholesale_offers",
 ] as const;
-/** Pièces, règlements et relances (une relance porte sur une facture validée) : la fusion est refusée s'il y en a. */
-export const MERGE_SPECIAL_TABLES = ["sales_documents", "payments", "payment_reminders", "user_client_assignments", "client_brand_discounts", "activation_clients", "objectives"] as const;
+/**
+ * Pièces, règlements et relances (une relance porte sur une facture validée) : la fusion est refusée s'il y en a. Les ventes
+ * relevées chez un grossiste rattachent la pharmacie par `pharmacy_id` : déplacées à part.
+ */
+export const MERGE_SPECIAL_TABLES = ["sales_documents", "payments", "payment_reminders", "user_client_assignments", "client_brand_discounts", "activation_clients", "objectives", "wholesale_offer_sales"] as const;
 
 const MOVE_LABELS: Record<string, string> = {
   sales: "lignes de vente", animations: "animations", client_stock_readings: "relevés de stock", activations: "activations",
@@ -335,6 +339,7 @@ const MOVE_LABELS: Record<string, string> = {
   client_visits: "visites commerciales", marketing_expenses: "sorties marketing (charges)", objectives: "objectifs client",
   activation_clients: "activations rattachées", user_client_assignments: "assignations d'utilisateurs", client_brand_discounts: "remises par marque",
   drafts: "pièces en brouillon", tasks: "tâches",
+  wholesale_offers: "offres grossiste", wholesale_offer_sales: "ventes relevées chez un grossiste",
 };
 
 type ClientRow = typeof clients.$inferSelect;
@@ -359,6 +364,7 @@ async function mergeState(t: Tx | typeof db, kept: ClientRow, absorbed: ClientRo
       (select count(*)::int from user_client_assignments where client_id = ${absorbed.id}::uuid) as user_client_assignments,
       (select count(*)::int from client_brand_discounts where client_id = ${absorbed.id}::uuid) as client_brand_discounts,
       (select count(*)::int from objectives where client_id = ${absorbed.id}::uuid) as objectives,
+      (select count(*)::int from wholesale_offer_sales where pharmacy_id = ${absorbed.id}::uuid) as wholesale_offer_sales,
       (select count(*)::int from sales_documents where client_id = ${absorbed.id}::uuid and status = 'BROUILLON') as drafts,
       (select count(*)::int from tasks where entity_id = ${absorbed.id}::uuid) as tasks,
       (select count(*)::int from sales_documents where client_id = ${absorbed.id}::uuid and status <> 'BROUILLON') as absorbed_docs,
@@ -420,6 +426,7 @@ export async function mergeClients(keptId: string, absorbedId: string, actor: Au
     // Brouillons : la raison sociale principale de la fiche absorbée devient l'entité ajoutée.
     await reassignDrafts(tx, a, k, newEntityId);
     for (const tb of MERGE_MOVED_TABLES) await tx.execute(sql`update ${sql.identifier(tb)} set client_id = ${k}::uuid where client_id = ${a}::uuid`);
+    await tx.execute(sql`update wholesale_offer_sales set pharmacy_id = ${k}::uuid where pharmacy_id = ${a}::uuid`);
     await tx.execute(sql`insert into activation_clients (activation_id, client_id) select activation_id, ${k}::uuid from activation_clients where client_id = ${a}::uuid on conflict do nothing`);
     await tx.execute(sql`delete from activation_clients where client_id = ${a}::uuid`);
     await tx.execute(sql`insert into user_client_assignments (user_id, client_id) select user_id, ${k}::uuid from user_client_assignments where client_id = ${a}::uuid on conflict do nothing`);

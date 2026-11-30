@@ -22,6 +22,7 @@ import { decisionScopeFor } from "@/lib/decisions/server";
 import { approveDecision, rejectDecision } from "@/lib/decisions/store";
 import { DECISION_STATUS, DOMAIN_LABELS } from "@/lib/decisions/types";
 import { addDays, fmtDate, iso } from "@/lib/format";
+import { decideOffer, decideReassort, pendingOfferDecisions, StaleOfferError } from "@/lib/wholesale/offers";
 import { oneLine, sortValidations, splitAgentId, type DecisionResult, type ValidationDecision, type ValidationItem } from "./shared";
 
 /**
@@ -126,6 +127,19 @@ async function marketingDecisions(access: Access): Promise<ValidationItem[]> {
   }));
 }
 
+/**
+ * Offres grossiste soumises et réassorts de gifts demandés (`src/lib/wholesale/`). « Non » sur une offre = modification
+ * demandée (retour en brouillon, motif obligatoire) ; le refus définitif se fait depuis la fiche de l'offre.
+ */
+async function wholesaleOffers(): Promise<ValidationItem[]> {
+  const items = await pendingOfferDecisions();
+  return items.map((i) => ({
+    kind: i.kind === "OFFRE" ? "OFFRE_GROSSISTE" : "REASSORT_GROSSISTE", id: i.id, title: i.title, context: i.context, why: oneLine(i.why),
+    detail: null, lines: i.lines, amountMad: i.amount, dueDate: i.dueDate, href: `/m/offre?id=${i.offerId}`,
+    refuseLabel: i.kind === "OFFRE" ? "À modifier" : "Refuser", needsReason: true,
+  }));
+}
+
 /** Une source en panne (connexion Meta, règle en erreur) ne vide pas la file : elle est journalisée et les autres restent. */
 async function safe(label: string, load: () => Promise<ValidationItem[]>): Promise<ValidationItem[]> {
   try { return await load(); } catch (e) { console.error(`À décider : ${label} indisponible`, e); return []; }
@@ -133,7 +147,7 @@ async function safe(label: string, load: () => Promise<ValidationItem[]>): Promi
 
 export async function listValidations(access: Access): Promise<ValidationItem[]> {
   const parts = await Promise.all([
-    safe("pièces", () => pieces(access)), safe("activations", activations), safe("contenus", contents),
+    safe("pièces", () => pieces(access)), safe("activations", activations), safe("offres grossiste", wholesaleOffers), safe("contenus", contents),
     safe("rapports d'agents", () => agentReports(access)), safe("décisions marketing", () => marketingDecisions(access)),
   ]);
   return sortValidations(parts.flat());
@@ -179,6 +193,18 @@ export async function decideValidation(access: Access, d: ValidationDecision): P
     const r = await transitionActivation(d.id, to, actor, comment);
     return r.ok ? { ok: true } : { ok: false, error: r.reason };
   }
+  if (d.kind === "OFFRE_GROSSISTE" || d.kind === "REASSORT_GROSSISTE") {
+    try {
+      if (d.kind === "OFFRE_GROSSISTE") await decideOffer(d.id, d.decision === "OK" ? "VALIDER" : "MODIFIER", comment);
+      else {
+        const r = await decideReassort(d.id, d.decision === "OK", comment);
+        if (r.error) return { ok: false, error: `Réassort validé, mais pas encore livré : ${r.error}` };
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Décision impossible.", stale: e instanceof StaleOfferError };
+    }
+  }
   if (d.kind === "PIECE") {
     const doc = await getDocument(d.id);
     if (!doc) return { ok: false, error: "Pièce introuvable.", stale: true };
@@ -212,4 +238,4 @@ export async function decideValidation(access: Access, d: ValidationDecision): P
 }
 
 /** Pages à rafraîchir après une décision, quel que soit l'écran qui l'a prise. */
-export const VALIDATION_PATHS = ["/", "/a-decider", "/marketing/planning", "/marketing/activations", "/gestion/pieces", "/rapports", "/taches", "/marketing", "/actions"];
+export const VALIDATION_PATHS = ["/", "/a-decider", "/marketing/planning", "/marketing/activations", "/gestion/pieces", "/rapports", "/taches", "/marketing", "/actions", "/terrain/offres-grossiste", "/marketing/materiel"];

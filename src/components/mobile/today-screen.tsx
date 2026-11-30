@@ -7,6 +7,7 @@ import { fmtInt } from "@/lib/mobile/format";
 import { useMobile } from "./mobile-app";
 import { NoData, Skeleton } from "./mobile-shell";
 import { HomeOperations } from "./operations-screen";
+import { HomeOffers } from "./offres-screen";
 
 /** Écart à l'objectif : un chiffre signé, jamais estimé ; sans objectif, « — ». */
 export function Gap({ value }: { value: number | null }) {
@@ -79,6 +80,7 @@ export function TodayScreen() {
       <p className="text-[12px] text-muted -mt-2">Unités vendues. Objectif du jour = objectif du mois réparti sur ses jours (une moyenne).</p>
 
       <HomeOperations />
+      <HomeOffers />
 
       <section className="card p-4">
         <div className="flex items-baseline justify-between">

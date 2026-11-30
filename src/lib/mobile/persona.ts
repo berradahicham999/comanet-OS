@@ -32,10 +32,10 @@ export function hasMobileScreens(p: Persona): boolean {
 }
 
 const SCREENS: Record<Persona, string[]> = {
-  ANIMATRICE: ["/m", "/m/saisie", "/m/stock", "/m/mois", "/m/a-corriger", "/m/operations", "/m/operation", "/m/operation-cr", "/m/goodies"],
+  ANIMATRICE: ["/m", "/m/saisie", "/m/stock", "/m/mois", "/m/a-corriger", "/m/operations", "/m/operation", "/m/operation-cr", "/m/goodies", "/m/offres", "/m/offre", "/m/offre-edit", "/m/offre-ventes"],
   COMMERCIAL: ["/m", "/m/client", "/m/commande", "/m/a-corriger"],
   DELEGUE: ["/m/tournee", "/m/medecins", "/m/fiche-medecin", "/m/historique", "/m/compte-rendu", "/m/a-corriger"],
-  DIRECTION: ["/m/brief", "/m/validations"],
+  DIRECTION: ["/m/brief", "/m/validations", "/m/offres", "/m/offre", "/m/offre-edit", "/m/offre-ventes"],
   AUTRE: [],
 };
 

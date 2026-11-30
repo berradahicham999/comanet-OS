@@ -280,7 +280,7 @@ export function OperationFormScreen() {
 /* ------------------------------------------------------------------ */
 
 /** Photo réduite à 1600 px de côté (JPEG) : envoi rapide en 3G, sous la limite des fonctions serveur. */
-async function shrink(file: File): Promise<Blob> {
+export async function shrink(file: File): Promise<Blob> {
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));

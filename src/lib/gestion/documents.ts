@@ -112,24 +112,25 @@ export type DocumentView = Doc & {
   sources: { id: string; number: string | null; date: string; type: string }[];
 };
 
-export async function getDocument(id: string): Promise<DocumentView | null> {
-  const [doc] = await db.select().from(salesDocuments).where(eq(salesDocuments.id, id));
+/** `t` : la transaction de l'appelant quand il en tient une (validation), pour ne jamais ouvrir une seconde connexion. */
+export async function getDocument(id: string, t: Tx | typeof db = db): Promise<DocumentView | null> {
+  const [doc] = await t.select().from(salesDocuments).where(eq(salesDocuments.id, id));
   if (!doc) return null;
   const [lines, client, origin, children, sources] = await Promise.all([
-    db.execute<Line & { brand_id: string | null; product_kind: string | null; track_lots: boolean; item_category: string | null }>(sql`
+    t.execute<Line & { brand_id: string | null; product_kind: string | null; track_lots: boolean; item_category: string | null }>(sql`
       select l.*, coalesce(p.brand_id, i.brand_id) as brand_id, p.kind as product_kind, coalesce(p.track_lots, false) as track_lots, i.category_key as item_category
       from sales_document_lines l left join products p on p.id = l.product_id left join inventory_items i on i.id = l.inventory_item_id
       where l.document_id = ${id}::uuid order by l.position`),
-    db.execute<{ id: string; name: string; legal_name: string | null; city: string | null; blocked: boolean; account_code: string | null; is_internal: boolean; output_nature_key: string | null }>(sql`
+    t.execute<{ id: string; name: string; legal_name: string | null; city: string | null; blocked: boolean; account_code: string | null; is_internal: boolean; output_nature_key: string | null }>(sql`
       select id, name, legal_name, city, blocked, account_code, is_internal, output_nature_key from clients where id = ${doc.clientId}::uuid`),
-    doc.originDocumentId ? db.execute<{ id: string; number: string | null; type: string }>(sql`select id, number, type from sales_documents where id = ${doc.originDocumentId}::uuid`) : null,
-    db.execute<{ id: string; number: string | null; type: string; status: string; ttc: string }>(sql`
+    doc.originDocumentId ? t.execute<{ id: string; number: string | null; type: string }>(sql`select id, number, type from sales_documents where id = ${doc.originDocumentId}::uuid`) : null,
+    t.execute<{ id: string; number: string | null; type: string; status: string; ttc: string }>(sql`
       select distinct d.id, d.number, d.type, d.status, d.ttc::text as ttc from sales_documents d
       left join sales_document_lines l on l.document_id = d.id
       where d.origin_document_id = ${id}::uuid
          or l.source_line_id in (select id from sales_document_lines where document_id = ${id}::uuid)
       order by d.number nulls last`),
-    db.execute<{ id: string; number: string | null; date: string; type: string }>(sql`
+    t.execute<{ id: string; number: string | null; date: string; type: string }>(sql`
       select distinct d.id, d.number, d.date::text as date, d.type from sales_document_lines l
       join sales_document_lines s on s.id = l.source_line_id join sales_documents d on d.id = s.document_id
       where l.document_id = ${id}::uuid order by d.number`),
@@ -466,11 +467,12 @@ export async function clientOutstanding(t: Tx | typeof db, clientId: string, sim
 }
 
 /** Dépassements d'une pièce (BL ou facture directe) à lever avant validation. */
-export async function documentIssues(doc: DocumentView, t: Tx | typeof db = db): Promise<CommercialIssue[]> {
+export async function documentIssues(doc: DocumentView, t: Tx | typeof db = db, gestion?: GestionSettings): Promise<CommercialIssue[]> {
   if (doc.type === "AVOIR" || (doc.type === "FACTURE" && doc.lines.some((l) => l.sourceLineId))) return [];
   // Sortie marketing (client interne) : ni prix, ni remise, ni encours — aucun blocage commercial.
   if (doc.client.isInternal) return [];
-  const g = (await getSettings()).gestion;
+  // Réglages passés par la validation, qui les a lus avant sa transaction (une seule connexion).
+  const g = gestion ?? (await getSettings()).gestion;
   const client = (await t.execute<{ blocked: boolean; blocked_reason: string | null; credit_limit: string | null; default_discount_pct: string | null }>(sql`
     select blocked, blocked_reason, credit_limit::text, default_discount_pct::text from clients where id = ${doc.clientId}::uuid`)).rows[0];
   const brandDiscounts = new Map((await t.execute<{ brand_id: string; pct: string }>(sql`select brand_id, discount_pct::text as pct from client_brand_discounts where client_id = ${doc.clientId}::uuid`)).rows.map((r) => [r.brand_id, r.pct]));
@@ -578,7 +580,7 @@ export async function validateDocument(id: string, actor: AuditActor, opts: { ov
     const [locked] = await tx.select().from(salesDocuments).where(eq(salesDocuments.id, id)).for("update");
     if (!locked) throw new DocumentError("Pièce introuvable.");
     if (locked.status !== "BROUILLON") throw new DocumentError("Cette pièce est déjà validée.");
-    const doc = (await getDocument(id))!;
+    const doc = (await getDocument(id, tx))!;
     const type = doc.type as DocType;
     if (!doc.lines.length) throw new DocumentError("Une pièce sans ligne ne se valide pas.");
     const todayIso = iso(today());
@@ -593,7 +595,7 @@ export async function validateDocument(id: string, actor: AuditActor, opts: { ov
     }
 
     // Blocages commerciaux.
-    const issues = await documentIssues(doc, tx);
+    const issues = await documentIssues(doc, tx, g);
     if (issues.length && !opts.override) throw new CommercialBlockError(issues);
     const approvals = opts.override ? issues.map((i) => ({ code: i.code, label: i.label, by: actor.name, byId: actor.id, at: new Date().toISOString() })) : [];
 

@@ -171,6 +171,7 @@ recalculer une de ces notions à la main dans une page ou une requête :
 | Service worker (ce qui est mis en cache, et ce qui ne l'est jamais) | `src/lib/mobile/sw-source.ts` | `swSource()` |
 | Sessions par appareil (30 jours glissants, inactivité, révocation) | `src/lib/sessions.ts` + `sessions-shared.ts` + `session-token.ts` | `openSession()`, `checkSession()`, `revokeSessions()` (seules écritures de `user_sessions`), `sessionVerdict()`, `renewedToken()` |
 | Chemins ouverts sans session | `src/lib/public-paths.ts` | `isPublicPath()` |
+| Offre d'animation grossiste : palier, dotation, chiffrage (coût, part gift / PPH, marge restante), feu tricolore, suivi, contrôle de dotation, bilan figé, ROI et verdict proposé | `src/lib/wholesale/offer-shared.ts` (pur) + `offers.ts` | `palierError()`, `dotationPlan()`, `priceOffer()`, `trafficLight()`, `offerProgress()`, `giftsDue()`, `dotationControl()`, `offerBilan()`, `wholesaleRoi()`, `proposeVerdict()`, `activationPath()` ; écritures : `saveOffer()`, `submitOffer()`, `decideOffer()` (seule validation, valeurs figées), `launchOffer()` / `decideReassort()` (seuls BL de dotation), `addSales()`, `closeOffer()`, `setVerdict()`, `newVersion()` |
 | Client prêt à facturer, doublons de clients, groupe (enseigne), raisons sociales facturables, fusion de fiches | `src/lib/gestion/clients-shared.ts` + `clients.ts` | `billingReadiness()`, `duplicateCandidates()`, `createClient()`, `updateClientLegal()` (seule écriture de `group_id`), `listClientGroups()`, `clientLinks()`, `billingIdentity()` (identité imprimée), `saveLegalEntity()`, `mergePreview()`, `mergeClients()` (seule fusion) |
 
 | Studio créatif : catégorie créative et discipline des allégations d'un produit, tensions consommateur activées par la fiche, taxonomie des mécaniques, empreinte et fatigue, apprentissage créatif (corrélation observée), scores explicables, opportunités, squelettes déterministes, brief | `src/lib/creative/` (`product-intel.ts`, `consumer.ts`, `territories.ts`, `fingerprint.ts`, `learning.ts`, `scoring.ts`, `opportunities.ts`, `rules.ts`, `brief.ts`, `compliance.ts`) | `creativeCategoryOf()`, `buildProductIntelligence()`, `matchTensions()`, `MECHANICS`, `creativeFingerprint()`, `similarity()`, `territoryUsage()`, `creativeLearning()`, `historicalFit()`, `scoreOpportunity()`, `scoreConcept()`, `buildOpportunities()`, `rankMechanics()`, `rulesConcepts()`, `draftPackage()`, `draftVariations()`, `buildBrief()`, `checkText()` / `checkPackage()` (seul contrôle des allégations) |
@@ -427,6 +428,24 @@ Tâches restent les pages existantes, en ligne. P2 livrée (migration 0056) : d�
 médecins et historique ; direction sous `/m/brief` et `/m/validations` (`listValidations()` rassemble contenus, activations = dépenses, pièces bloquées ; chaque décision repasse par `transition()`, `transitionActivation()`, `validateAndRender()` ; geste + délai d'annulation de 5 s) ;
 brouillon de commande hors connexion (`ORDER_DRAFT` : BROUILLON au prix public et à la remise du client, confirmé ensuite dans l'éditeur) ; Web Push branché dans `notify()` (`src/lib/mobile/push.ts`, clés VAPID en variables d'environnement, abonnement lié à la session) et relances `/api/cron/mobile`
 (`settings.mobile.reminderHour`, `stockAlertHour`). Chaque métier a son écran d'accueil (`homePathOf()`) : `/m` reste le point d'entrée du manifest. Reste P3 (scan, adoption, mode sombre, Proposition IA).
+
+**Animation grossiste** (migration 0064, phase 1). Sara monte chez un grossiste (client de type GROSSISTE) une offre par palier
+(« 3 achetés = 1 trousse », produits mélangés de la marque), payée par COMANET. Tables `wholesale_offers` (+ `_products` aux PPH, coûts
+de revient et prix encaissés figés à la validation, `_gifts` au coût figé, `_dotations` initiale et réassorts, `_sales` relevées par
+l'animatrice) ; seul `src/lib/wholesale/offers.ts` les écrit. Cycle BROUILLON → SOUMISE → VALIDEE | REFUSEE | modification demandée
+(retour BROUILLON) → EN_COURS → CLOTUREE ; une offre validée ne se modifie plus (`newVersion()`, `previous_id`). Validation par
+`isValidator()` (même définition que `canValidateActivation()`), le premier qui répond décide (verrou de ligne). La validation crée
+l'activation « Action grossiste » (`settings.wholesaleOffers.activationTypeKey`) : gifts au poste « Offre / UG » (non reflété : le
+matériel est chargé à l'achat, décision d'Hicham du 30/11/2026), primes téléphonistes au poste `primeCostItemKey` (`PRIME_GROSSISTE`, créé par la migration 0064, dépense TRADE).
+Le lancement et chaque réassort font un BL de matériel sur le grossiste (`validateDocument()`) : le stock Matériel diminue, rien de
+plus. Clôture : restants comptés, récupérés (ENTREE au stock central) ou laissés (affichés dans la moulinette suivante), contrôle de
+dotation (écart au-delà de `dotationGapAlertPct` → notification OFFER_GAP). Seuils (6 % du PPH, feu rouge, pas du palier, plafonds
+mensuels par personne) dans `settings.wholesaleOffers` (Paramètres → Opérations). Écrans : `/m/offres`, `/m/offre-edit` (moulinette),
+`/m/offre` (fiche, décision, lancement, clôture, bilan), `/m/offre-ventes` (saisie multi-pharmacies, idempotente par ligne) ;
+`/terrain/offres-grossiste` (historique comparatif) ; file « À décider » (OFFRE_GROSSISTE, REASSORT_GROSSISTE). Test d'intégration :
+`GESTION_IT=1 DATABASE_URL=<base jetable> node --conditions=react-server --import tsx scripts/wholesale-integration.ts`. Phase 2 à
+venir : bilan J+30 (ROI et verdict proposé déjà écrits et testés en pur), validation automatique des offres vertes, comparateur,
+fiche partageable, règles Action Center.
 
 **P&L** (`/gestion/pnl`, section du `docs/guide-gestion-commerciale.md`, migration 0031). Réservé aux administrateurs
 (`requireAdmin()` : salaires). Compte de résultat mensuel HT : CA = ventes directes (sites de `settings.pnl.directSites`)

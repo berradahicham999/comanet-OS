@@ -19,6 +19,7 @@ const TYPE_LABEL: Record<string, { label: string; tone: "gray" | "blue" | "yello
   ACTIVATION_REFUSED: { label: "Opération refusée", tone: "red" }, ACTIVATION_CANCELLED: { label: "Opération annulée", tone: "gray" },
   ACTIVATION_RESULTS_DUE: { label: "Résultats à saisir", tone: "yellow" }, ACTIVATION_CHECKLIST_LATE: { label: "Checklist en retard", tone: "orange" },
   ACTIVATION_BUDGET_OVERRUN: { label: "Budget dépassé", tone: "red" }, INVENTORY_LOW: { label: "Stock matériel", tone: "orange" },
+  OFFER_SUBMITTED: { label: "Offre grossiste à valider", tone: "yellow" }, OFFER_DECIDED: { label: "Offre grossiste", tone: "blue" }, OFFER_GAP: { label: "Écart de dotation", tone: "red" },
 };
 
 export default async function NotificationsPage() {
