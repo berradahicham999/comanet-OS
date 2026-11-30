@@ -27,7 +27,7 @@ type Moulinette = {
   thresholds: { maxGiftPctPph: number; redGiftPctPph: number; dotationGapAlertPct: number };
   wholesalers: { id: string; name: string; city: string | null }[];
   brands: { id: string; name: string }[];
-  products: { productId: string; name: string; pph: number | null; costPrice: number | null; netPrice: number | null }[];
+  products: { productId: string; brandId: string | null; name: string; pph: number | null; costPrice: number | null; netPrice: number | null }[];
   items: { id: string; name: string; brandId: string | null; category: string; stock: number; unitCost: number }[];
   context: OfferContext | null;
   seeMargins: boolean;
@@ -146,15 +146,15 @@ export function OfferEditScreen() {
   const { online } = useMobile();
   const id = useQueryId();
   const [data, setData] = useState<Moulinette | null>(null);
-  const [dataBrand, setDataBrand] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [clientId, setClientId] = useState<string | null>(null);
   const [clientQ, setClientQ] = useState("");
-  const [brandId, setBrandId] = useState<string | null>(null);
-  // Produits : toute la gamme de la marque par défaut (palier sur produits mélangés) ; « Choisir » pour une sélection.
-  const [productMode, setProductMode] = useState<"ALL" | "PICK">("ALL");
+  // Multimarque : produits cochés dans une ou plusieurs marques ; la marque principale (budget, primes, validation) est
+  // celle choisie parmi les marques des produits, sinon la plus représentée.
+  const [mainChoice, setMainChoice] = useState<string | null>(null);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [productQ, setProductQ] = useState("");
+  const [brandFilter, setBrandFilter] = useState<string | null>(null);
   const [palierText, setPalierText] = useState("3");
   const [target, setTarget] = useState("");
   const [prime, setPrime] = useState("");
@@ -176,12 +176,20 @@ export function OfferEditScreen() {
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Offre introuvable.");
       const o = j.offer as OfferDetail;
-      setClientId(o.client.id); setBrandId(o.brand.id); setProductMode("PICK"); setPickedIds(o.products.map((p) => p.productId)); setPalierText(String(o.offer.palierBuy));
+      setClientId(o.client.id); setMainChoice(o.offer.brandId); setPickedIds(o.products.map((p) => p.productId)); setPalierText(String(o.offer.palierBuy));
       setTarget(String(o.offer.targetUnits)); setPrime(o.offer.primePerPalier ?? ""); setStart(o.offer.startDate); setEnd(o.offer.endDate); setNote(o.offer.note ?? "");
       setGifts(o.gifts.map((g) => ({ key: g.id, itemId: g.isNew ? null : g.inventoryItemId, newName: g.isNew ? g.name : "", newCost: g.isNew && g.unitCost !== null ? String(g.unitCost) : "", newSupplier: g.newSupplier ?? "", qty: g.qtyPerPalier })));
       setLoaded(true);
     }).catch((e) => setError(e instanceof Error ? e.message : "Chargement impossible."));
   }, [online, id, loaded]);
+
+  // Marques des produits cochés, la plus représentée d'abord.
+  const selectedBrands = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const p of data?.products ?? []) if (p.brandId && pickedIds.includes(p.productId)) n.set(p.brandId, (n.get(p.brandId) ?? 0) + 1);
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).map(([b, c]) => ({ id: b, count: c }));
+  }, [data, pickedIds]);
+  const brandId = mainChoice && selectedBrands.some((b) => b.id === mainChoice) ? mainChoice : (selectedBrands[0]?.id ?? (data ? null : mainChoice));
 
   const load = useCallback(async () => {
     try {
@@ -189,18 +197,14 @@ export function OfferEditScreen() {
       const r = await fetch(`/api/m/offres?${qs}`, { cache: "no-store" });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Chargement impossible.");
-      setData(j); setDataBrand(brandId); setError(null);
+      setData(j); setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Chargement impossible."); }
   }, [clientId, brandId]);
   useEffect(() => { if (!online) return; const h = setTimeout(() => void load(), 0); return () => clearTimeout(h); }, [online, load]);
 
   const targetN = Number(target) || 0;
   const palier = Number(palierText) || 0;
-  const productIds = useMemo(
-    // « Toute la gamme » = les produits chargés pour CETTE marque (jamais ceux de la marque précédente pendant le rechargement).
-    () => (productMode === "ALL" ? (data && dataBrand === brandId ? data.products.map((p) => p.productId) : []) : pickedIds),
-    [productMode, pickedIds, data, dataBrand, brandId],
-  );
+  const productIds = pickedIds;
   const pricing = useMemo(() => {
     if (!data) return null;
     const ginputs: GiftInput[] = gifts.map((g) => {
@@ -236,10 +240,17 @@ export function OfferEditScreen() {
   }
 
   const pErr = palierText === "" ? null : palierError(palier);
-  const brandName = data.brands.find((b) => b.id === brandId)?.name ?? "";
+  const brandNameOf = (b: string | null) => data.brands.find((x) => x.id === b)?.name ?? "autre marque";
   const pickedSet = new Set(pickedIds);
-  const shownProducts = (productQ.trim() ? data.products.filter((p) => normKey(p.name).includes(normKey(productQ))) : data.products)
+  const brandsWithProducts = data.brands.filter((b) => data.products.some((p) => p.brandId === b.id));
+  const inFilter = brandFilter ? data.products.filter((p) => p.brandId === brandFilter) : data.products;
+  const shownProducts = (productQ.trim() ? inFilter.filter((p) => normKey(p.name).includes(normKey(productQ))) : inFilter)
     .slice().sort((a, b) => Number(pickedSet.has(b.productId)) - Number(pickedSet.has(a.productId)));
+  const allFilterPicked = inFilter.length > 0 && inFilter.every((p) => pickedSet.has(p.productId));
+  const toggleFilterAll = () => {
+    const ids = inFilter.map((p) => p.productId);
+    setPickedIds((l) => (allFilterPicked ? l.filter((x) => !ids.includes(x)) : [...new Set([...l, ...ids])]));
+  };
   const giftWords = gifts.map((g) => `${g.qty} ${(g.itemId ? data.items.find((i) => i.id === g.itemId)?.name : g.newName) || "gift"}`).join(" + ");
   const client = data.wholesalers.find((w) => w.id === clientId) ?? null;
   const foundClients = clientQ.length >= 2 ? data.wholesalers.filter((w) => normKey(w.name).includes(normKey(clientQ)) || normKey(w.city ?? "").includes(normKey(clientQ))).slice(0, 8) : data.wholesalers.slice(0, 8);
@@ -283,46 +294,51 @@ export function OfferEditScreen() {
       </section>
 
       <section>
-        <span className="label block mb-1.5">Marque</span>
-        <div className="flex flex-wrap gap-2">
-          {data.brands.map((b) => <button key={b.id} type="button" onClick={() => { if (b.id !== brandId) { setBrandId(b.id); setProductMode("ALL"); setPickedIds([]); setProductQ(""); setGifts([]); } }} className={clsx("min-h-11 px-3.5 rounded-full border text-[14px] font-medium", brandId === b.id ? "bg-accent text-white border-accent" : "bg-surface border-line text-ink-2")}>{b.name}</button>)}
+        <span className="label block mb-1">Produits de l&apos;offre — une ou plusieurs marques</span>
+        <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+          {[{ id: null as string | null, name: "Toutes" }, ...brandsWithProducts].map((b) => {
+            const n = b.id ? data.products.filter((p) => p.brandId === b.id && pickedSet.has(p.productId)).length : pickedIds.length;
+            return (
+              <button key={b.id ?? "all"} type="button" onClick={() => setBrandFilter(b.id)} className={clsx("shrink-0 min-h-10 px-3 rounded-full border text-[13.5px] font-medium", brandFilter === b.id ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
+                {b.name}{n > 0 ? <span className="ml-1 opacity-75">· {n}</span> : null}
+              </button>
+            );
+          })}
         </div>
+        <div className="mt-1.5 flex gap-2">
+          <input value={productQ} onChange={(e) => setProductQ(e.target.value)} placeholder="Chercher un produit…" aria-label="Chercher un produit" className="input h-11 flex-1 text-[15px]" />
+          {brandFilter && inFilter.length > 0 && <button type="button" onClick={toggleFilterAll} className="btn-secondary h-11 px-3 text-[13px] shrink-0">{allFilterPicked ? "Tout décocher" : "Toute la gamme"}</button>}
+        </div>
+        <ul className="mt-1.5 rounded-xl border border-line divide-y divide-line bg-surface max-h-80 overflow-y-auto">
+          {shownProducts.map((p) => {
+            const on = pickedSet.has(p.productId);
+            return (
+              <li key={p.productId}>
+                <label className="flex items-center gap-3 px-3 min-h-12 py-2 cursor-pointer">
+                  <input type="checkbox" checked={on} onChange={() => setPickedIds((l) => (on ? l.filter((x) => x !== p.productId) : [...l, p.productId]))} className="h-5 w-5 shrink-0" />
+                  <span className="min-w-0 flex-1 text-[14px] leading-snug">{p.name}{!brandFilter && <span className="block text-[11.5px] text-muted">{brandNameOf(p.brandId)}</span>}</span>
+                  <span className="text-[12px] text-muted num shrink-0">{p.pph === null ? "PPH —" : mad(p.pph)}</span>
+                </label>
+              </li>
+            );
+          })}
+          {shownProducts.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">{data.products.length ? "Aucun produit ne correspond." : "Aucun produit actif."}</li>}
+        </ul>
+        {pickedIds.length > 0 && (
+          <p className="mt-1.5 text-[13px] text-ink-2">
+            {pickedIds.length} produit{pickedIds.length > 1 ? "s" : ""} : {selectedBrands.map((b) => `${brandNameOf(b.id)} (${b.count})`).join(", ")}
+            <button type="button" onClick={() => setPickedIds([])} className="ml-2 text-accent">Vider</button>
+          </p>
+        )}
+        {selectedBrands.length > 1 && (
+          <label className="block mt-2">
+            <span className="label block mb-1">Marque principale (budget, primes, validation)</span>
+            <select value={brandId ?? ""} onChange={(e) => setMainChoice(e.target.value)} className="select h-11 w-full text-[14px]" aria-label="Marque principale">
+              {selectedBrands.map((b) => <option key={b.id} value={b.id}>{brandNameOf(b.id)}</option>)}
+            </select>
+          </label>
+        )}
       </section>
-
-      {brandId && (
-        <section>
-          <span className="label block mb-1.5">Produits concernés</span>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setProductMode("ALL")} className={clsx("min-h-12 px-3 rounded-xl border text-[14px] font-medium text-left", productMode === "ALL" ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
-              Toute la gamme {brandName}<span className="block text-[12px] font-normal opacity-75">{data.products.length} produit{data.products.length > 1 ? "s" : ""}, mélangés</span>
-            </button>
-            <button type="button" onClick={() => { if (productMode !== "PICK") { setProductMode("PICK"); setPickedIds([]); } }} className={clsx("min-h-12 px-3 rounded-xl border text-[14px] font-medium text-left", productMode === "PICK" ? "bg-ink text-white border-ink" : "bg-surface border-line text-ink-2")}>
-              Certains produits<span className="block text-[12px] font-normal opacity-75">{productMode === "PICK" ? `${pickedIds.length} choisi${pickedIds.length > 1 ? "s" : ""}` : "à cocher"}</span>
-            </button>
-          </div>
-          {productMode === "PICK" && (
-            <div className="mt-2 space-y-1.5">
-              <input value={productQ} onChange={(e) => setProductQ(e.target.value)} placeholder="Chercher un produit…" aria-label="Chercher un produit" className="input h-11 text-[15px]" />
-              <ul className="rounded-xl border border-line divide-y divide-line bg-surface max-h-80 overflow-y-auto">
-                {shownProducts.map((p) => {
-                  const on = pickedSet.has(p.productId);
-                  return (
-                    <li key={p.productId}>
-                      <label className="flex items-center gap-3 px-3 min-h-12 py-2 cursor-pointer">
-                        <input type="checkbox" checked={on} onChange={() => setPickedIds((l) => (on ? l.filter((x) => x !== p.productId) : [...l, p.productId]))} className="h-5 w-5 shrink-0" />
-                        <span className="min-w-0 flex-1 text-[14px] leading-snug">{p.name}</span>
-                        <span className="text-[12px] text-muted num shrink-0">{p.pph === null ? "PPH —" : mad(p.pph)}</span>
-                      </label>
-                    </li>
-                  );
-                })}
-                {shownProducts.length === 0 && <li className="px-3 py-2 text-[13px] text-muted">{data.products.length ? "Aucun produit ne correspond." : "Aucun produit actif pour cette marque."}</li>}
-              </ul>
-            </div>
-          )}
-          {productMode === "ALL" && data.products.length === 0 && dataBrand === brandId && <p className="mt-1.5 text-[13px] text-muted">Aucun produit actif pour cette marque.</p>}
-        </section>
-      )}
 
       <section>
         <span className="label block mb-1">Palier : combien d&apos;unités achetées pour un gift ?</span>
@@ -342,9 +358,9 @@ export function OfferEditScreen() {
         <span className="block mt-1 text-[12px] text-muted">Combien d&apos;unités le grossiste doit vendre. Ce chiffre sert à calculer combien de gifts déposer et ce que coûte l&apos;offre.</span>
       </label>
 
-      {brandId && (
+      {pickedIds.length > 0 && (
         <section>
-          <span className="label block mb-1.5">Gift offert par palier</span>
+          <span className="label block mb-1.5">Gift offert par palier (tout le stock Matériel, toutes marques)</span>
           <ul className="space-y-2">
             {gifts.map((g) => {
               const it = g.itemId ? data.items.find((i) => i.id === g.itemId) : null;
@@ -371,7 +387,7 @@ export function OfferEditScreen() {
           <div className="mt-2 flex gap-2">
             <select value="" onChange={(e) => { const v = e.target.value; if (v) setGifts((l) => [...l, { key: uid(), itemId: v, newName: "", newCost: "", newSupplier: "", qty: 1 }]); }} className="select h-12 flex-1 text-[14px]" aria-label="Ajouter un gift du stock Matériel">
               <option value="">+ Gift du stock Matériel…</option>
-              {data.items.filter((i) => !usedItems.has(i.id)).map((i) => <option key={i.id} value={i.id}>{i.name} — {i.stock} en stock — {mad(i.unitCost, 2)}</option>)}
+              {data.items.filter((i) => !usedItems.has(i.id)).map((i) => <option key={i.id} value={i.id}>{i.name}{i.brandId ? ` (${brandNameOf(i.brandId)})` : ""} — {i.stock} en stock — {mad(i.unitCost, 2)}</option>)}
             </select>
             <button type="button" onClick={() => setGifts((l) => [...l, { key: uid(), itemId: null, newName: "", newCost: "", newSupplier: "", qty: 1 }])} className="btn-secondary h-12 px-3 text-[13.5px]"><Plus size={15} /> Nouveau</button>
           </div>
