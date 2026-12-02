@@ -388,6 +388,27 @@ Le module est complet. Calendrier retenu : période parallèle en décembre 2026
 
 ---
 
+## Échantillons : jamais une vente (migration 0065)
+
+Un BL saisi sur une fiche d'échantillons (ECHANTILLON, échantillons animation, digital, commercial, animation grossiste,
+échange casse, échantillons DM…) n'est **jamais une vente** dès que la fiche est un client interne : fiche client → Infos →
+Sorties marketing → cocher « Client interne » et choisir la **nature de sortie** (Animation, Médical, Digital, Commercial,
+Animation grossiste, Échange casse ; liste modifiable dans Paramètres → Gestion).
+
+- **Ventes** : la règle unique `saleableSalesFilter()` retire la fiche du CA, des unités vendues, des clients actifs, des
+  tendances, des objectifs, de la rotation, de la couverture et de la prévision, du CRM et des vues `fact_sales` et
+  `saleable_sales`. C'est une règle de **lecture** : aucune ligne de vente n'est supprimée, et l'historique 2025-2026 est
+  relu immédiatement. Aucun filtre ne porte sur le nom du client.
+- **Stock** : inchangé. La sortie de l'entrepôt reste dans le journal ; le stock baisse comme avant.
+- **Budget** : passer la fiche en interne crée, pour chacun de ses BL déjà validés (simulation comprise, annulés exclus),
+  une charge « Échantillons — nature » à la date du BL, au coût figé de la ligne sinon au coût de revient de la fiche.
+  Sans coût de revient : pas de charge, ligne signalée « non valorisée ». La repasser en client retire ces charges.
+- **Indicateur « Sorties marketing »** (Budget & dépenses, Opérations) : unités × coût de revient par marque, nature et
+  mois ; les lignes de vente importées de Sage sur une fiche interne (historique 2025) y figurent, valorisées au coût de
+  la fiche, hors budget consommé (aucune pièce).
+- **Requêtes SQL écrites à la main** (agents, MBR, Proposition IA, commande suggérée) : lire `saleable_sales` au lieu de
+  `sales`, ou `fact_sales` (déjà filtrée).
+
 ## P&L (compte de résultat de gestion)
 
 **Où :** Gestion commerciale → **P&L** (`/gestion/pnl`). Réservé aux administrateurs (on y voit les salaires).

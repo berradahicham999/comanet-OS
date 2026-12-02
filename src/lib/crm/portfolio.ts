@@ -15,6 +15,7 @@ import {
 import { clientObjectiveProgress, headlineObjective, type ClientObjectiveStatus } from "./objectives";
 import { visitOutcomes } from "./visits";
 import { canSeePositions, canSeeUser, type CrmViewer } from "./access-shared";
+import { isCommercialClientSql } from "@/lib/analytics";
 
 /**
  * CRM commercial — portefeuilles. Le portefeuille d'une commerciale = les clients actifs dont elle est le
@@ -383,7 +384,7 @@ export async function applyManagerProposals(actor: AuditActor, clientIds: string
 
 /** Liste des clients pour l'écran d'affectation (filtres simples, portée de la personne appliquée par l'appelant). */
 export async function portfolioAdminList(f: { q?: string | null; city?: string | null; managerId?: string | "none" | null; type?: string | null; frequency?: "none" | "set" | null; scopeClientIds: string[] | null }) {
-  const parts = [sql`c.active`];
+  const parts = [sql`c.active`, isCommercialClientSql(sql`c.id`)];
   if (f.scopeClientIds) parts.push(sql`c.id = any(${pgArray(f.scopeClientIds)})`);
   if (f.managerId === "none") parts.push(sql`c.account_manager_id is null`);
   else if (f.managerId && UUID.test(f.managerId)) parts.push(sql`c.account_manager_id = ${f.managerId}::uuid`);

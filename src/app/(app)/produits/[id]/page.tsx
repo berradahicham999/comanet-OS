@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { products as productsTable, tasks as tasksTable, regulatoryFiles, contentItems } from "@/db/schema";
 import { requireAccess, canDo, hasFlag } from "@/lib/access";
 import { getRefDate } from "@/lib/ref-date";
-import { monthlySeries } from "@/lib/analytics";
+import { monthlySeries, saleableSalesFilter } from "@/lib/analytics";
 import { productStocks, LEVEL_LABEL } from "@/lib/stock";
 import { listBrands } from "@/lib/users";
 import { listWarehouses } from "@/lib/gestion/refs";
@@ -34,7 +34,7 @@ export default async function ProductPage(props: { params: Promise<{ id: string 
     productStocks({ productId: id }, ref),
     monthlySeries(13, { productId: id }, ref),
     monthlySeries(13, { productId: id }, new Date(Date.UTC(ref.getUTCFullYear() - 1, ref.getUTCMonth(), ref.getUTCDate(), 12))),
-    db.execute(sql`select c.id, c.name, c.city, sum(s.quantity)::float8 as qty, sum(s.amount)::float8 as amount, max(s.date)::text as last_date from sales s join clients c on c.id = s.client_id where s.product_id = ${id}::uuid and s.date >= ${iso(addDays(ref, -365))}::date group by c.id, c.name, c.city order by amount desc limit 15`),
+    db.execute(sql`select c.id, c.name, c.city, sum(s.quantity)::float8 as qty, sum(s.amount)::float8 as amount, max(s.date)::text as last_date from sales s join clients c on c.id = s.client_id where s.product_id = ${id}::uuid and ${saleableSalesFilter()} and s.date >= ${iso(addDays(ref, -365))}::date group by c.id, c.name, c.city order by amount desc limit 15`),
     db.execute(sql`select alias, source from product_aliases where product_id = ${id}::uuid order by alias`),
     listBrands(),
     db.select().from(regulatoryFiles).where(eq(regulatoryFiles.productId, id)),
@@ -46,7 +46,7 @@ export default async function ProductPage(props: { params: Promise<{ id: string 
              count(distinct case when date >= ${iso(addDays(ref, -365))}::date then client_id end)::int as clients12,
              coalesce(sum(case when date >= ${iso(addDays(ref, -730))}::date and date < ${iso(addDays(ref, -365))}::date then amount end),0)::float8 as revenue_prev12,
              max(date)::text as last_sale, min(date)::text as first_sale
-      from sales where product_id = ${id}::uuid and date <= ${iso(ref)}::date`),
+      from sales s where product_id = ${id}::uuid and date <= ${iso(ref)}::date and ${saleableSalesFilter()}`),
     db.execute(sql`select id, name from products where id <> ${id}::uuid and active order by name`),
     db.execute(sql`select year, month, amount::float8 as amount, units::float8 as units from objectives where product_id = ${id}::uuid order by year desc, month nulls first`),
     db.execute(sql`

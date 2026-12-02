@@ -21,6 +21,7 @@ import { AD_EXPENSE_CATEGORIES } from "@/lib/ad-spend";
 import { iso, today, addDays } from "@/lib/format";
 import { SOURCE_KINDS, type SourceKind, type ResultKey } from "./shared";
 import { splitShares, expenseAmounts, collaborationAmounts, contentAmounts, animationCost, sampleValue, applyShare, regieOverrides, type Amounts } from "./refresh-shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 type SpendRow = typeof factMarketingSpend.$inferInsert;
 type ResultRow = typeof factMarketingResult.$inferInsert;
@@ -51,7 +52,7 @@ async function loadCtx(): Promise<Ctx> {
   const [maps, brands, weights, regie] = await Promise.all([
     db.execute<{ source_kind: string; source_key: string; channel_key: string }>(sql`select source_kind, source_key, channel_key from channel_mappings`),
     db.execute<{ id: string; merged_into_id: string | null }>(sql`select id, merged_into_id from brands`),
-    db.execute<{ product_id: string; amount: number }>(sql`select product_id, coalesce(sum(amount), 0)::float8 as amount from sales where date >= ${since}::date group by product_id`),
+    db.execute<{ product_id: string; amount: number }>(sql`select product_id, coalesce(sum(amount), 0)::float8 as amount from sales s where date >= ${since}::date and ${saleableSalesFilter()} group by product_id`),
     db.execute<{ k: string }>(sql`select distinct brand_id::text || '|' || to_char(date, 'YYYY-MM') as k from ad_metrics where brand_id is not null and is_partial = false`),
   ]);
   return {

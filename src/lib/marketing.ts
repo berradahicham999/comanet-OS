@@ -16,6 +16,7 @@ import { productStocks } from "./stock";
 import type { CoverageLevel } from "./stock-math";
 import { getRefDate } from "./ref-date";
 import { selloutSumSql } from "./sellout";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export type Range = { start: string; end: string };
 
@@ -111,7 +112,7 @@ export async function marketingTimeline(endExclusive: string, months = 13, brand
     sales_m as (
       select to_char(s.date, 'YYYY-MM') as month, coalesce(sum(s.amount), 0)::float8 as revenue
       from sales s join products p on p.id = s.product_id
-      where s.date >= ${startMonth}::date and s.date < ${endExclusive}::date ${bf("p.brand_id")}
+      where s.date >= ${startMonth}::date and s.date < ${endExclusive}::date and ${saleableSalesFilter()} ${bf("p.brand_id")}
       group by 1
     ),
     exp_m as (
@@ -211,7 +212,7 @@ export async function salesTotal(range: Range, brandId?: string | null) {
   const r = await db.execute(sql`
     select coalesce(sum(s.amount), 0)::float8 as revenue, coalesce(sum(s.quantity), 0)::float8 as units
     from sales s join products p on p.id = s.product_id
-    where s.date >= ${range.start}::date and s.date < ${range.end}::date ${brandFilter(brandId, "p.brand_id")}`);
+    where s.date >= ${range.start}::date and s.date < ${range.end}::date and ${saleableSalesFilter()} ${brandFilter(brandId, "p.brand_id")}`);
   const x = r.rows[0] as { revenue: number; units: number };
   return { revenue: Number(x.revenue), units: Number(x.units) };
 }
@@ -287,7 +288,7 @@ export async function campaignSales(campaignId: string): Promise<CampaignPeriodS
     len as (select id, brand_id, start_date, end_date, greatest(1, (end_date - start_date) + 1) as days from span),
     scope as (
       select s.amount, s.date from sales s join products p on p.id = s.product_id, len
-      where (
+      where ${saleableSalesFilter()} and (
         exists (select 1 from campaign_products cp where cp.campaign_id = len.id and cp.product_id = s.product_id)
         or (not exists (select 1 from campaign_products cp where cp.campaign_id = len.id) and p.brand_id = len.brand_id)
       )
@@ -369,12 +370,12 @@ export async function brandScorecard(range: Range, prev: Range): Promise<BrandSc
     rev as (
       select p.brand_id, coalesce(sum(s.amount), 0)::float8 as revenue
       from sales s join products p on p.id = s.product_id
-      where s.date >= ${range.start}::date and s.date < ${range.end}::date group by 1
+      where s.date >= ${range.start}::date and s.date < ${range.end}::date and ${saleableSalesFilter()} group by 1
     ),
     rev_prev as (
       select p.brand_id, coalesce(sum(s.amount), 0)::float8 as revenue
       from sales s join products p on p.id = s.product_id
-      where s.date >= ${prev.start}::date and s.date < ${prev.end}::date group by 1
+      where s.date >= ${prev.start}::date and s.date < ${prev.end}::date and ${saleableSalesFilter()} group by 1
     ),
     spend as (
       select brand_id, coalesce(sum(amount), 0)::float8 as spend

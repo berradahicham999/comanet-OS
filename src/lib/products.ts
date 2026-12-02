@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { addDays, iso } from "./format";
 import { getSettings } from "./settings";
 import { netSellingPrice } from "./stock-math";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export type ProductRow = {
   id: string; name: string; sku: string | null; shortName: string | null; category: string | null; active: boolean; needsReview: boolean;
@@ -30,7 +31,7 @@ export async function productList(ref: Date, opts: { brandId?: string } = {}): P
       max(s.date)::text as last_sale
     from products p left join brands b on b.id = p.brand_id
     left join tax_rates tr on tr.key = coalesce(p.tax_rate_key, ${defaultTaxRateKey})
-    left join sales s on s.product_id = p.id and s.date < ${tomorrow}::date
+    left join sales s on s.product_id = p.id and s.date < ${tomorrow}::date and ${saleableSalesFilter()}
     ${opts.brandId ? sql`where p.brand_id = ${opts.brandId}::uuid` : sql``}
     group by p.id, b.name, b.color, tr.rate order by revenue12 desc, p.name`);
   return (r.rows as Record<string, unknown>[]).map((x) => ({

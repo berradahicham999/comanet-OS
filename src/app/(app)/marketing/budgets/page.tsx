@@ -13,6 +13,9 @@ import { CAMPAIGN_STATUS } from "@/lib/marketing-shared";
 import { saveBudget, saveBudgetLine, deleteBudgetLine, saveExpense, deleteExpense } from "../actions";
 
 import { MarketingSectionTabs } from "@/components/marketing-sections";
+import { saleableSalesFilter } from "@/lib/analytics";
+import { marketingOutputsSummary } from "@/lib/gestion/marketing-outputs";
+import { MarketingOutputsCard } from "@/components/marketing-outputs-card";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Budget & dépenses" };
 
@@ -28,15 +31,17 @@ export default async function MarketingBudgetsPage(props: { searchParams: Promis
   const activeBrands = brands.filter((b) => b.active && (scopeBrands === null || scopeBrands.includes(b.id)));
   const brandId = sp.brand && activeBrands.some((b) => b.id === sp.brand) ? sp.brand : null;
 
-  const [consumption, budgetRows, lineRows, expenseRows, campaignRows, marginRows, actionRows] = await Promise.all([
+  const [consumption, budgetRows, lineRows, expenseRows, campaignRows, marginRows, actionRows, outputs] = await Promise.all([
     budgetConsumptionByBrand(year),
     db.execute(sql`select brand_id, amount::float8 as amount, reference_revenue::float8 as ref, pct_of_revenue::float8 as pct from budgets where year = ${year}`),
     db.execute(sql`select id, brand_id, label, category::text as category, amount::float8 as amount from budget_lines where year = ${year} order by amount desc`),
     db.execute(sql`select e.id, e.brand_id, e.label, e.category::text as category, e.status::text as status, e.amount::float8 as amount, e.date::text as date, e.attributed_revenue::float8 as revenue, e.conversions, e.campaign_id, c.name as campaign, e.action_id, ma.title as action from marketing_expenses e left join campaigns c on c.id = e.campaign_id left join marketing_actions ma on ma.id = e.action_id where extract(year from e.date) = ${year} order by e.date desc`),
     db.execute(sql`select c.*, coalesce((select sum(amount) from marketing_expenses e where e.campaign_id = c.id and e.status <> 'PLANNED'),0)::float8 as spend, coalesce((select sum(attributed_revenue) from marketing_expenses e where e.campaign_id = c.id),0)::float8 as revenue, coalesce((select sum(conversions) from marketing_expenses e where e.campaign_id = c.id),0)::float8 as conversions from campaigns c order by c.status, c.start_date desc`),
-    db.execute(sql`select p.brand_id, sum(s.amount)::float8 as revenue, sum(s.quantity * coalesce(p.cost_price,0))::float8 as cost, sum(case when p.cost_price is null then s.amount else 0 end)::float8 as unknown from sales s join products p on p.id = s.product_id where s.date >= ${iso(new Date(Date.UTC(year, 0, 1)))}::date group by p.brand_id`),
+    db.execute(sql`select p.brand_id, sum(s.amount)::float8 as revenue, sum(s.quantity * coalesce(p.cost_price,0))::float8 as cost, sum(case when p.cost_price is null then s.amount else 0 end)::float8 as unknown from sales s join products p on p.id = s.product_id where s.date >= ${iso(new Date(Date.UTC(year, 0, 1)))}::date and ${saleableSalesFilter()} group by p.brand_id`),
     // Actions du plan marketing encore ouvertes : une dépense peut s'y rattacher (Marketing OS).
     db.execute(sql`select a.id, a.brand_id, a.title from marketing_actions a join tasks t on t.id = a.task_id where t.status in ('TODO','IN_PROGRESS','BLOCKED') order by a.title`),
+    // Sorties marketing (échantillons) : unités × coût de revient, par marque, nature et mois.
+    marketingOutputsSummary({ from: `${year}-01-01`, to: `${year + 1}-01-01`, brandIds: brandId ? [brandId] : scopeBrands }),
   ]);
   const actionsByBrand = new Map<string, { id: string; title: string }[]>();
   for (const r of actionRows.rows as { id: string; brand_id: string; title: string }[]) actionsByBrand.set(r.brand_id, [...(actionsByBrand.get(r.brand_id) ?? []), { id: r.id, title: r.title }]);
@@ -157,6 +162,7 @@ export default async function MarketingBudgetsPage(props: { searchParams: Promis
           );
         })}
       </div>
+      <div className="mt-6"><MarketingOutputsCard summary={outputs} periodLabel={`l'année ${year}`} /></div>
       <Section title="" className="mt-6"><Card><div className="label mb-1">Note V1</div><p className="text-[13px] text-ink-2">Les performances Ads (dépense, conversions, CA attribué) sont saisies ici par action ou importées par CSV ; la connexion directe Meta / TikTok / Google est prévue en V3. L&apos;Ads Intelligence (SCALE / MAINTAIN / OPTIMIZE / STOP) s&apos;appuie sur ces données et remonte dans l&apos;Action Center. Marge utilisée pour le ROI : coût de revient des produits vendus quand il est connu, sinon {settings.defaultMarginPct} % par défaut (Paramètres). Dernière donnée de vente : {fmtDate(ref)}.</p></Card></Section>
     </>
   );

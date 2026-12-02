@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { getSettings } from "./settings";
 import { addMonths, iso } from "./format";
 import { eventApplies, observedEventRatio, type ForecastSettings, type SeasonEvent } from "./forecast-shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 /**
  * Lectures en base autour de la prévision saisonnière. Les formules vivent dans `forecast-shared.ts` ;
@@ -29,7 +30,7 @@ export async function observedEventRatios(settings?: ForecastSettings, ref = new
     if (!ids.length) { out.push({ key: e.key, label: e.label, multiplier: e.multiplier, ratio: null, daysIn: 0, daysOut: 0, products: 0 }); continue; }
     const r = await db.execute<{ date: string; qty: number }>(sql`
       with days as (select generate_series(${from}::date, ${to}::date, interval '1 day')::date as d),
-      sold as (select date, sum(quantity)::float8 as qty from sales where date >= ${from}::date and date <= ${to}::date
+      sold as (select date, sum(quantity)::float8 as qty from sales s where date >= ${from}::date and date <= ${to}::date and ${saleableSalesFilter()}
                and product_id in (${sql.join(ids.map((x) => sql`${x}::uuid`), sql`, `)}) group by date)
       select days.d::text as date, coalesce(sold.qty, 0) as qty from days left join sold on sold.date = days.d order by days.d`);
     const daily = r.rows.map((x) => ({ date: x.date, qty: Number(x.qty) }));

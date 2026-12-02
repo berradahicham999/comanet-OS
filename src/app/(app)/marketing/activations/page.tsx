@@ -12,6 +12,8 @@ import { moveActivation, changeActivationStatus } from "./actions";
 import { fmtMAD, fmtDateShort, iso, today, startOfMonth, addMonths, fmtMonth } from "@/lib/format";
 
 import { MarketingSectionTabs } from "@/components/marketing-sections";
+import { marketingOutputsSummary } from "@/lib/gestion/marketing-outputs";
+import { MarketingOutputsCard } from "@/components/marketing-outputs-card";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Opérations" };
 
@@ -31,7 +33,11 @@ export default async function ActivationsPage(props: { searchParams: Promise<SP>
   const range = periode === "mois" ? { start: iso(monthAnchor), end: iso(addMonths(monthAnchor, 1)) } : periode === "avenir" ? { start: todayIso, end: null } : { start: null, end: null };
   const includeClosed = !!sp.status && refs.statuses.some((s) => s.key === sp.status && (s.isArchived || s.isCancelled));
 
+  // Sorties d'échantillons du mois affiché (ou du mois courant) : une dépense marketing, jamais une vente.
+  const outputsMonth = { from: iso(monthAnchor), to: iso(addMonths(monthAnchor, 1)) };
+  const outputsPromise = marketingOutputsSummary({ ...outputsMonth, brandIds: sp.brand && (!scope.brandIds || scope.brandIds.includes(sp.brand)) ? [sp.brand] : scope.brandIds });
   const rows = await listActivations({ ...range, brand: sp.brand, type: sp.type, status: sp.status, city: sp.city, responsible: sp.responsible, q: sp.q, includeClosed }, scope, refs, settings.activations, todayIso);
+  const outputs = await outputsPromise;
   const st = new Map(refs.statuses.map((s) => [s.key, s]));
   const tp = new Map(refs.types.map((t) => [t.key, t]));
   const totals = rows.reduce((a, r) => ({ planned: a.planned + r.planned, committed: a.committed + r.committed, spent: a.spent + r.fullCost }), { planned: 0, committed: 0, spent: 0 });
@@ -145,6 +151,7 @@ export default async function ActivationsPage(props: { searchParams: Promise<SP>
           </Card>
         </>
       )}
+      <div className="mt-6"><MarketingOutputsCard summary={outputs} title="Sorties d'échantillons du mois" periodLabel={fmtMonth(outputsMonth.from)} showMonths={false} /></div>
     </>
   );
 }

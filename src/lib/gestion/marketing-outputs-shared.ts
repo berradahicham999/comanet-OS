@@ -84,3 +84,65 @@ export function outputCharges(client: OutputClientLike, lines: OutputLineLike[],
   }
   return { charges, errors };
 }
+
+/* ------------------------------------------------------------------ indicateur « Sorties marketing » */
+
+/**
+ * Origine d'une sortie : PIECE = ligne produit d'un BL validé (simulation comprise) sur un client interne, valorisée au
+ * coût figé de la ligne, sinon au coût de revient de la fiche ; HISTORIQUE = ligne de vente importée (Sage) d'un client
+ * interne, valorisée au coût de revient de la fiche. Les lignes de vente COMANET_OS sont les projections des BL : elles
+ * ne sont jamais recomptées.
+ */
+export type OutputSource = "PIECE" | "HISTORIQUE";
+
+export type OutputRow = {
+  month: string; // YYYY-MM
+  brandId: string | null;
+  brand: string;
+  nature: string | null;
+  natureLabel: string;
+  source: OutputSource;
+  units: number;
+  /** Unités × coût de revient (MAD HT) ; les unités sans coût n'y entrent pas (`unvaluedUnits`). */
+  value: number;
+  unvaluedUnits: number;
+  /** Charge d'échantillons passée au budget (`marketing_expenses.document_line_id`). */
+  charged: number;
+};
+
+export type OutputTotals = { units: number; value: number; unvaluedUnits: number; charged: number };
+export type OutputSummary = OutputTotals & {
+  byBrand: (OutputTotals & { brandId: string | null; brand: string })[];
+  byNature: (OutputTotals & { nature: string | null; natureLabel: string })[];
+  byMonth: (OutputTotals & { month: string })[];
+  rows: OutputRow[];
+};
+
+const zero = (): OutputTotals => ({ units: 0, value: 0, unvaluedUnits: 0, charged: 0 });
+const add = (t: OutputTotals, r: OutputTotals) => { t.units += r.units; t.value += r.value; t.unvaluedUnits += r.unvaluedUnits; t.charged += r.charged; };
+
+/** Totaux des sorties marketing par marque, nature et mois (tri : valeur décroissante, mois croissant). */
+export function summarizeOutputs(rows: OutputRow[]): OutputSummary {
+  const total = zero();
+  const brands = new Map<string, OutputTotals & { brandId: string | null; brand: string }>();
+  const natures = new Map<string, OutputTotals & { nature: string | null; natureLabel: string }>();
+  const months = new Map<string, OutputTotals & { month: string }>();
+  for (const r of rows) {
+    add(total, r);
+    const bk = r.brandId ?? "—";
+    if (!brands.has(bk)) brands.set(bk, { ...zero(), brandId: r.brandId, brand: r.brand });
+    add(brands.get(bk)!, r);
+    const nk = r.nature ?? "—";
+    if (!natures.has(nk)) natures.set(nk, { ...zero(), nature: r.nature, natureLabel: r.natureLabel });
+    add(natures.get(nk)!, r);
+    if (!months.has(r.month)) months.set(r.month, { ...zero(), month: r.month });
+    add(months.get(r.month)!, r);
+  }
+  return {
+    ...total,
+    byBrand: [...brands.values()].sort((a, b) => b.value - a.value || b.units - a.units),
+    byNature: [...natures.values()].sort((a, b) => b.value - a.value || b.units - a.units),
+    byMonth: [...months.values()].sort((a, b) => a.month.localeCompare(b.month)),
+    rows,
+  };
+}

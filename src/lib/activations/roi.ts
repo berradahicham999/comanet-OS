@@ -10,6 +10,7 @@ import { getActivation, type ActivationDetail } from "./queries";
 import type { ActivationScope } from "./access";
 import { scopeSql } from "./access";
 import { compareSales, measurementWindows, roiVerdict, unitCost, type SalesComparison, type VerdictResult, type WindowSales } from "./shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 /**
  * Mesure du retour d'une activation à partir des ventes Sage déjà importées (sell-in HT).
@@ -43,7 +44,7 @@ export async function salesImpact(a: ActivationDetail, settings: ActivationSetti
   const windows = measurementWindows(a.date, a.endDate, settings);
   const clientCond = scope.clientIds.length ? sql`s.client_id = any(${pgArray(scope.clientIds)})` : sql`s.client_id in (select id from clients where lower(city) = lower(${scope.byCity!}))`;
   const productCond = scope.productIds.length ? sql`s.product_id = any(${pgArray(scope.productIds)})` : scope.brandIds.length ? sql`p.brand_id = any(${pgArray(scope.brandIds)})` : sql`true`;
-  const win = (w: { start: string; end: string }) => sql`(select coalesce(sum(s.quantity), 0)::float8 as qty, coalesce(sum(s.amount), 0)::float8 as amount from sales s join products p on p.id = s.product_id where ${clientCond} and ${productCond} and s.date >= ${w.start}::date and s.date < ${w.end}::date)`;
+  const win = (w: { start: string; end: string }) => sql`(select coalesce(sum(s.quantity), 0)::float8 as qty, coalesce(sum(s.amount), 0)::float8 as amount from sales s join products p on p.id = s.product_id where ${saleableSalesFilter()} and ${clientCond} and ${productCond} and s.date >= ${w.start}::date and s.date < ${w.end}::date)`;
   const r = await db.execute<{ bq: number; ba: number; dq: number; da: number; aq: number; aa: number }>(sql`
     select b.qty as bq, b.amount as ba, d.qty as dq, d.amount as da, a.qty as aq, a.amount as aa
     from ${win(windows.before)} b, ${win(windows.during)} d, ${win(windows.after)} a`);

@@ -5,6 +5,7 @@ import { DELEGATE_SQL } from "@/lib/users";
 import { iso, startOfMonth, addMonths, addDays, mondayOf } from "@/lib/format";
 import { listDoctors } from "./doctors";
 import { delegatePerformance, type DelegatePerf } from "./delegates";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export type SectorBreakdown = { sectorId: string | null; sectorName: string; doctors: number; activeDoctors: number; visits: number };
 export type CityCorrelation = {
@@ -89,7 +90,7 @@ export async function medicalDashboard(ref: Date): Promise<MedicalDashboard> {
           coalesce(sum(case when s.date >= ${d90}::date then s.amount else 0 end), 0)::float8 as sales90,
           coalesce(sum(case when s.date >= ${d180}::date and s.date < ${d90}::date then s.amount else 0 end), 0)::float8 as sales_prev90
         from sales s join clients c on c.id = s.client_id
-        where s.date >= ${d180}::date and s.date <= ${todayIso}::date and c.city is not null
+        where s.date >= ${d180}::date and s.date <= ${todayIso}::date and ${saleableSalesFilter()} and c.city is not null
         group by 1
       )
       select vis.city, vis.visits90, coalesce(sal.sales90, 0) as sales90, coalesce(sal.sales_prev90, 0) as sales_prev90
