@@ -677,7 +677,8 @@ export const productAliases = pgTable(
 
 /** Groupe (enseigne) : rassemble plusieurs raisons sociales distinctes sous une même entité commerciale. */
 /**
- * Natures de sortie marketing (migration 0052) : ANIMATION, MEDICAL, DIGITAL (influence + UGC), COMMERCIAL…
+ * Natures de sortie marketing (migrations 0052, 0065) : ANIMATION, MEDICAL, DIGITAL (influence + UGC), COMMERCIAL,
+ * ANIMATION_GROSSISTE, CASSE (échange de produits cassés)…
  * Référentiel modifiable dans Paramètres → Gestion. Porté par un client interne (`clients.output_nature_key`) et
  * par chaque charge d'échantillon née d'un BL (`marketing_expenses.output_nature`).
  */
@@ -769,6 +770,8 @@ export const clients = pgTable(
     index("clients_ice_idx").on(t.ice),
     index("clients_account_manager_idx").on(t.accountManagerId),
     index("clients_group_idx").on(t.groupId),
+    // Une nature de sortie n'existe que sur un client interne (migration 0065) : échantillon ≠ vente.
+    check("clients_output_nature_internal_ck", sql`${t.outputNatureKey} is null or ${t.isInternal}`),
   ],
 );
 

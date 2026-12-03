@@ -8,6 +8,7 @@ import {
   monthBounds, monthElapsedPct, monthlyTarget, objectiveProgress,
   type Month, type ObjectiveRow, type ObjectiveLine, type ClientObjectiveStatus,
 } from "./portfolio-shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export { headlineObjective, type ObjectiveLine, type ClientObjectiveStatus } from "./portfolio-shared";
 
@@ -42,7 +43,7 @@ export async function realizedByClient(clientIds: string[] | null, start: string
   const r = await db.execute<{ client_id: string; brand_id: string | null; amount: number }>(sql`
     select s.client_id, p.brand_id, sum(s.amount)::float8 as amount
     from sales s left join products p on p.id = s.product_id
-    where s.date >= ${start}::date and s.date < ${end}::date and s.client_id is not null
+    where s.date >= ${start}::date and s.date < ${end}::date and s.client_id is not null and ${saleableSalesFilter()}
       ${clientIds ? sql`and s.client_id = any(${pgArray(clientIds)})` : sql``}
     group by s.client_id, p.brand_id`);
   const out = new Map<string, { total: number; byBrand: Map<string, number> }>();

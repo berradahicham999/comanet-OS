@@ -11,6 +11,7 @@ import type { ComanetSettings } from "@/lib/settings";
 import { rankMissingAssortment, monthOf, type PeerProduct } from "./portfolio-shared";
 import { clientObjectiveProgress, headlineObjective } from "./objectives";
 import type { ObjectiveVerdict } from "./portfolio-shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 /**
  * CRM commercial — lecture enrichie d'un client pour la visite : assortiment manquant (pairs comparables),
@@ -42,7 +43,7 @@ export async function missingAssortment(clientId: string, settings: ComanetSetti
   const candidates = (await db.execute<{ id: string; city: string | null; sector: string | null; revenue: number }>(sql`
     select c.id, c.city, c.sector, sum(x.amount)::float8 as revenue
     from clients c join sales x on x.client_id = c.id and x.date >= ${from}::date
-    where c.active and c.id <> ${clientId}::uuid and c.type::text = ${c.type}
+    where ${saleableSalesFilter("x")} and c.active and c.id <> ${clientId}::uuid and c.type::text = ${c.type}
     group by c.id, c.city, c.sector having sum(x.amount) > 0`)).rows;
   const comparable = (r: { revenue: number }) => c.revenue <= 0 || (r.revenue >= c.revenue / 2 && r.revenue <= c.revenue * 2);
   let peers = candidates.filter((r) => c.city && cityKey(r.city) === cityKey(c.city) && comparable(r));
@@ -58,7 +59,7 @@ export async function missingAssortment(clientId: string, settings: ComanetSetti
     db.execute<{ product_id: string; name: string; brand: string | null; buyers: number }>(sql`
       select p.id as product_id, p.name, b.name as brand, count(distinct x.client_id)::int as buyers
       from sales x join products p on p.id = x.product_id left join brands b on b.id = p.brand_id
-      where x.date >= ${from}::date and x.client_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}) and p.active
+      where x.date >= ${from}::date and ${saleableSalesFilter("x")} and x.client_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}) and p.active
       group by p.id, p.name, b.name`),
     db.execute<{ product_id: string }>(sql`select distinct product_id from sales where client_id = ${clientId}::uuid and date >= ${from}::date and product_id is not null`),
   ]);

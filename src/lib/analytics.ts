@@ -35,7 +35,8 @@ export const BULK_SIMULATION_FROM_SQL = sql`(select nullif(st.value->'gestion'->
 /**
  * CLIENTS NON COMMERCIAUX — définition officielle et unique.
  *
- * Un client interne « sorties marketing » (`clients.is_internal` : échantillons animation, digital…) et le client
+ * Un client interne « sorties marketing » (`clients.is_internal` ou une nature de sortie `clients.output_nature_key` :
+ * échantillons animation, médical, digital, commercial, casse…) et le client
  * facturé en bloc à l'arrivage (`settings.gestion.bulkSales`, COSPHARMA STE) ne sont pas des clients : ils sont
  * exclus du CA des ventes, des segments, des classements, du CRM et des outils du copilote. Le CA en bloc vit dans
  * le P&L (`src/lib/pnl.ts`), les sorties marketing dans le budget (`src/lib/gestion/marketing-outputs.ts`).
@@ -43,9 +44,35 @@ export const BULK_SIMULATION_FROM_SQL = sql`(select nullif(st.value->'gestion'->
  *
  * `isCommercialClientSql(col)` : condition « le client de cette colonne est commercial ». Écrite en `not exists`
  * (jamais `not in`, qu'un NULL rendrait toujours faux).
+ *
+ * `NON_COMMERCIAL_CLIENT_SQL` : condition « la fiche `nc` n'est pas un client » : la même que la vue `fact_sales` et la vue `saleable_sales`
+ * (migration 0065, `tests/definitions-uniques.test.ts` vérifie qu'elles la recopient à l'identique).
+ * Une nature de sortie suffit : aucun filtre sur le nom du client.
  */
+export const NON_COMMERCIAL_CLIENT_SQL = sql`${marketingOutputClientSql("nc")} or nc.id = ${BULK_CLIENT_SQL}`;
+
+/**
+ * Condition « la fiche `alias` est un client interne de sorties marketing » (échantillons) : interne ou porteur d'une
+ * nature de sortie. Sous-ensemble des clients non commerciaux (sans le client « vente en bloc »).
+ */
+export function marketingOutputClientSql(alias = "c"): SQL {
+  if (!/^[a-z][a-z0-9_]*$/.test(alias)) throw new Error(`Alias SQL invalide : ${alias}`);
+  return sql.raw(`${alias}.is_internal or ${alias}.output_nature_key is not null`);
+}
+
 export function isCommercialClientSql(clientIdCol: SQL): SQL {
-  return sql`not exists (select 1 from clients nc where nc.id = ${clientIdCol} and (nc.is_internal or nc.id = ${BULK_CLIENT_SQL}))`;
+  return sql`not exists (select 1 from clients nc where nc.id = ${clientIdCol} and (${NON_COMMERCIAL_CLIENT_SQL}))`;
+}
+
+/**
+ * VENTES VENDABLES — le filtre à poser sur toute lecture de la table `sales` qui calcule un CA, des unités vendues,
+ * des clients actifs, une tendance, une rotation ou un objectif. Un échantillon n'est jamais une vente : la ligne d'un
+ * client interne reste en base (aucune donnée supprimée) mais n'est jamais lue comme une vente ; elle est lue comme une
+ * sortie marketing (`marketingOutputsSummary()`). `alias` = alias SQL de la table `sales` dans la requête.
+ */
+export function saleableSalesFilter(alias = "s"): SQL {
+  if (!/^[a-z][a-z0-9_]*$/.test(alias)) throw new Error(`Alias SQL invalide : ${alias}`);
+  return isCommercialClientSql(sql.raw(`${alias}.client_id`));
 }
 
 /** Les mêmes clients, en liste d'ids (pour les filtres côté serveur). */
@@ -55,7 +82,7 @@ export async function nonCommercialClientIds(): Promise<string[]> {
 }
 
 function whereClause(start: string, end: string, f: SalesFilter = {}): SQL {
-  const parts: SQL[] = [sql`s.date >= ${start}::date`, sql`s.date < ${end}::date`, isCommercialClientSql(sql`s.client_id`)];
+  const parts: SQL[] = [sql`s.date >= ${start}::date`, sql`s.date < ${end}::date`, saleableSalesFilter()];
   if (f.brandId) parts.push(sql`p.brand_id = ${f.brandId}::uuid`);
   if (f.brandIds) parts.push(f.brandIds.length ? sql`p.brand_id = any(${pgArray(f.brandIds)})` : sql`false`);
   if (f.clientIds && f.clientIds.length) parts.push(sql`s.client_id = any(${pgArray(f.clientIds)})`);

@@ -14,6 +14,7 @@ import {
   type CoverageLevel,
 } from "./stock-math";
 import { buildForecast, demandSeries, type MonthlyForecast } from "./forecast-shared";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 // Les formules vivent dans `stock-math.ts` (pures et testées) ; ce fichier ne fait que lire
 // la base et les appliquer. Réexportées ici : les pages importent historiquement `@/lib/stock`.
@@ -104,21 +105,21 @@ export async function productStocks(
     ),
     avg_sales as (
       select product_id, sum(quantity)::float8 / ${s.avgSalesMonths} as avg_monthly
-      from sales where date >= ${avgStart}::date and date < ${avgEnd}::date group by product_id
+      from sales s where date >= ${avgStart}::date and date < ${avgEnd}::date and ${saleableSalesFilter()} group by product_id
     ),
     last_month as (
-      select product_id, sum(quantity)::float8 as qty from sales where date >= ${lastMonthStart}::date and date < ${avgEnd}::date group by product_id
+      select product_id, sum(quantity)::float8 as qty from sales s where date >= ${lastMonthStart}::date and date < ${avgEnd}::date and ${saleableSalesFilter()} group by product_id
     ),
     -- Historique mensuel (mois civils) de la base désaisonnalisée de la prévision, et premier mois de vente du produit.
     monthly as (
       select product_id, json_object_agg(m, qty) as months, min(first_month) as first_month from (
         select product_id, to_char(date_trunc('month', date), 'YYYY-MM') as m, sum(quantity)::float8 as qty,
                min(to_char(date_trunc('month', date), 'YYYY-MM')) over (partition by product_id) as first_month
-        from sales where date >= ${historyStart}::date and date < ${avgEnd}::date group by product_id, m
+        from sales s where date >= ${historyStart}::date and date < ${avgEnd}::date and ${saleableSalesFilter()} group by product_id, m
       ) x group by product_id
     ),
     first_sale as (
-      select product_id, to_char(date_trunc('month', min(date)), 'YYYY-MM') as first_month from sales group by product_id
+      select product_id, to_char(date_trunc('month', min(date)), 'YYYY-MM') as first_month from sales s where ${saleableSalesFilter()} group by product_id
     ),
     -- Commandes en cours = reste à recevoir des commandes fournisseurs ouvertes ; à défaut, la valeur de la photo importée.
     open_po as (

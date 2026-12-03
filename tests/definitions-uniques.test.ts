@@ -433,6 +433,8 @@ describe("Sorties marketing et ventes en bloc — une seule définition", () => 
   });
   test("les clients non commerciaux (internes, vente en bloc) n'ont qu'une définition", () => {
     assert.deepEqual(hits(/export function isCommercialClientSql\(/), ["src/lib/analytics.ts"]);
+    assert.deepEqual(hits(/export function saleableSalesFilter\(/), ["src/lib/analytics.ts"]);
+    assert.deepEqual(hits(/export async function marketingOutputsSummary\(/), ["src/lib/gestion/marketing-outputs.ts"]);
     assert.deepEqual(codeHits(/'bulkSales'->>'clientId'/), ["src/lib/analytics.ts"]);
   });
   test("le P&L ne lit plus `pnl_bulk_sales` pour le CA en bloc", () => {

@@ -25,6 +25,7 @@ import { AXES, AXIS_KEYS } from "./catalog";
 import { axisAvailable } from "./engine";
 import { playbookFor } from "./library";
 import type { AxisBudget, AxisKey, GeneratorData, HistoryItem, ProductData, StepRole } from "./types";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 const ACTIONABLE: ResultKind[] = ["message", "lead", "landing", "purchase", "click"];
 
@@ -63,14 +64,14 @@ export async function loadGeneratorData(ctx: IntelContext, o: { brandId: string;
     ctx.gates.marketing ? adsByDim("campaign", { start: iso(addDays(ctx.now, -90)), end: iso(addDays(ctx.now, 1)) }, { brandId: o.brandId }).catch(() => []) : Promise.resolve([]),
     db.execute<{ city: string }>(sql`
       select initcap(trim(c.city)) as city from sales s join products p on p.id = s.product_id join clients c on c.id = s.client_id
-      where p.brand_id = ${o.brandId}::uuid and s.date >= ${since365}::date and c.city is not null and trim(c.city) <> ''
+      where p.brand_id = ${o.brandId}::uuid and s.date >= ${since365}::date and ${saleableSalesFilter()} and c.city is not null and trim(c.city) <> ''
       group by 1 order by sum(s.amount) desc limit 1`),
     db.execute<{ name: string; city: string | null; revenue: number; prev: number }>(sql`
       select c.name, initcap(trim(c.city)) as city,
         coalesce(sum(s.amount) filter (where s.date >= ${iso(addDays(ctx.refDate, -90))}::date), 0)::float8 as revenue,
         coalesce(sum(s.amount) filter (where s.date < ${iso(addDays(ctx.refDate, -90))}::date), 0)::float8 as prev
       from sales s join products p on p.id = s.product_id join clients c on c.id = s.client_id
-      where p.brand_id = ${o.brandId}::uuid and s.date >= ${iso(addDays(ctx.refDate, -180))}::date and c.type in ('PHARMACIE','PARAPHARMACIE')
+      where p.brand_id = ${o.brandId}::uuid and s.date >= ${iso(addDays(ctx.refDate, -180))}::date and ${saleableSalesFilter()} and c.type in ('PHARMACIE','PARAPHARMACIE')
         ${ctx.scopeClientIds ? sql`and c.id = any(${pgArray(ctx.scopeClientIds)})` : sql``}
       group by c.id, c.name, c.city having sum(s.amount) > 0 order by 3 desc limit 12`),
     db.execute<{ name: string; followers: number | null; usual_rate: number | null; collabs: number; last_reach: number | null }>(sql`

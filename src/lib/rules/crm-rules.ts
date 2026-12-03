@@ -5,6 +5,7 @@ import { pgArray } from "@/lib/sql-array";
 import { visitProgress, paceVerdict, monthOf, monthElapsedPct, monthBounds, monthLabel, expectedVisits } from "@/lib/crm/portfolio-shared";
 import { clientObjectiveProgress } from "@/lib/crm/objectives";
 import type { Rule, Recommendation } from "./types";
+import { isCommercialClientSql } from "@/lib/analytics";
 
 /**
  * CRM commercial — alertes de suivi des visites et des objectifs client. Seuils : `settings.crm`
@@ -22,7 +23,7 @@ async function portfolioRows(month: string, countedKinds: string[]): Promise<Row
          and cv.date >= ${b.start}::date and cv.date < ${b.end}::date)::int as counted,
       coalesce((select sum(s.amount) from sales s where s.client_id = c.id and s.date >= ${b.start}::date - 365), 0)::float8 as revenue12
     from clients c join users u on u.id = c.account_manager_id and u.active
-    where c.active and c.account_manager_id is not null`);
+    where c.active and c.account_manager_id is not null and ${isCommercialClientSql(sql`c.id`)}`);
   return r.rows;
 }
 

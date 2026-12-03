@@ -117,14 +117,17 @@ export async function blockClientAction(fd: FormData) {
 /** Client interne « sorties marketing » : il sort du CA et des analyses, d'où le droit « Valider ». */
 export async function internalClientAction(fd: FormData) {
   const { user, id } = await guard("validate", fd);
+  let outputs: Awaited<ReturnType<typeof setClientInternal>> = null;
   try {
-    await setClientInternal(id, fd.get("isInternal") === "1", str(fd, "natureKey"), actor(user));
+    outputs = await setClientInternal(id, fd.get("isInternal") === "1", str(fd, "natureKey"), actor(user));
   } catch (e) {
     redirect(`/clients/${id}?tab=infos&error=${errorParam(e)}`);
   }
   done(id);
   revalidatePath("/gestion/pnl");
-  redirect(`/clients/${id}?tab=infos&done=1`);
+  revalidatePath("/marketing/budgets");
+  const recap = outputs ? `&sorties=${outputs.charged}:${outputs.amount}:${outputs.unvalued + outputs.noBrand}` : "";
+  redirect(`/clients/${id}?tab=infos&done=1${recap}`);
 }
 
 export async function archiveClientAction(fd: FormData) {

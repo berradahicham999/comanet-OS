@@ -7,6 +7,7 @@ import { audit, changedFields, type AuditActor } from "@/lib/audit";
 import { normKey } from "@/lib/import/normalize";
 import { cityToSector } from "@/lib/sectors";
 import { reassignDrafts } from "./documents";
+import { backfillClientOutputCharges, removeClientOutputCharges, renameClientOutputNature, type BackfillResult } from "./marketing-outputs";
 import {
   duplicateCandidates, entityFromAbsorbed, isValidIce, mergeBlockers, normalizeIce, type DuplicateCandidate, type ExistingClient, type LegalIdentity,
 } from "./clients-shared";
@@ -143,10 +144,12 @@ export async function setClientBlocked(id: string, blocked: boolean, reason: str
  * Client interne « sorties marketing » (échantillons animation, médical, digital, commercial) : ses BL ne font jamais
  * de CA, ses lignes produit deviennent des charges d'échantillons de sa nature (`marketing-outputs.ts`), et il sort des
  * analyses clients (`isCommercialClientSql()`). Refusé pour le client « vente en bloc » et pour une fiche qui porte des
- * factures, avoirs ou commandes : ce sont de vraies ventes.
+ * factures, avoirs ou commandes : ce sont de vraies ventes. Rétroactif : passer une fiche en interne crée les charges
+ * d'échantillons de ses BL déjà validés (`backfillClientOutputCharges()`) ; la repasser en client les retire. Ses lignes
+ * de vente restent en base et ne sont plus lues comme des ventes (`saleableSalesFilter()`).
  */
-export async function setClientInternal(id: string, isInternal: boolean, natureKey: string | null, actor: AuditActor): Promise<void> {
-  await db.transaction(async (tx) => {
+export async function setClientInternal(id: string, isInternal: boolean, natureKey: string | null, actor: AuditActor): Promise<BackfillResult | null> {
+  return db.transaction(async (tx) => {
     const [c] = await tx.select({ name: clients.name, isInternal: clients.isInternal, nature: clients.outputNatureKey }).from(clients).where(eq(clients.id, id)).for("update");
     if (!c) throw new Error("Client introuvable.");
     const nature = isInternal ? natureKey : null;
@@ -160,9 +163,18 @@ export async function setClientInternal(id: string, isInternal: boolean, natureK
         select count(*)::int as n from sales_documents where client_id = ${id}::uuid and type in ('FACTURE', 'AVOIR', 'COMMANDE') and status <> 'BROUILLON'`)).rows[0]?.n ?? 0;
       if (real) throw new Error(`Ce client porte ${real} facture(s), avoir(s) ou commande(s) : c'est un vrai client, il ne devient pas interne.`);
     }
-    if (c.isInternal === isInternal && c.nature === nature) return;
+    if (c.isInternal === isInternal && c.nature === nature) return null;
     await tx.update(clients).set({ isInternal, outputNatureKey: nature, ...(isInternal ? { type: "AUTRE" as const } : {}), updatedAt: new Date() }).where(eq(clients.id, id));
-    await audit({ actor, action: "UPDATE", module: "clients", entity: "client", entityId: id, label: c.name, before: { isInternal: c.isInternal, outputNatureKey: c.nature }, after: { isInternal, outputNatureKey: nature } }, tx);
+    // Rétroactif : les BL déjà validés deviennent des sorties marketing (charge au budget), ou redeviennent des ventes.
+    let outputs: BackfillResult | null = null, removed = 0;
+    if (isInternal && nature) {
+      await renameClientOutputNature(tx, id, nature);
+      outputs = await backfillClientOutputCharges(tx, id, nature);
+    } else removed = await removeClientOutputCharges(tx, id);
+    await audit({ actor, action: "UPDATE", module: "clients", entity: "client", entityId: id, label: c.name,
+      before: { isInternal: c.isInternal, outputNatureKey: c.nature },
+      after: { isInternal, outputNatureKey: nature, ...(outputs ? { chargesRattrapees: outputs.charged, montantRattrape: outputs.amount, lignesNonValorisees: outputs.unvalued } : {}), ...(removed ? { chargesRetirees: removed } : {}) } }, tx);
+    return outputs;
   });
 }
 

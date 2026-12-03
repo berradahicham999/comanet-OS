@@ -4,6 +4,7 @@ import { fmtDate, iso } from "@/lib/format";
 import { AT_RISK, CERTIFICATE_STATUS, SITUATIONS, formatDays, situationOf, variantLabel } from "@/lib/regulatory";
 import type { Rule, Recommendation } from "./types";
 import { brandLabel } from "./stock-rules";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 type Row = {
   id: string; dossier: string; reference: string | null; variant_type: string; size: string | null;
@@ -28,7 +29,7 @@ export const regulatoryExpiryRule: Rule = {
              rf.filing_date::text as filing_date, rf.status::text as status, rf.certificate_status,
              rf.blocked, rf.blocked_reason, rf.missing_documents,
              p.name as product_name, p.id as product_id, b.name as brand_name, b.id as brand_id,
-             coalesce((select sum(sa.amount) from sales sa where sa.product_id = rf.product_id and sa.date >= ${iso(today)}::date - interval '12 months'), 0)::float8 as sold_12m
+             coalesce((select sum(sa.amount) from sales sa where sa.product_id = rf.product_id and ${saleableSalesFilter("sa")} and sa.date >= ${iso(today)}::date - interval '12 months'), 0)::float8 as sold_12m
       from regulatory_files rf
       left join products p on p.id = rf.product_id
       left join brands b on b.id = rf.brand_id

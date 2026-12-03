@@ -7,6 +7,7 @@ import { type ModuleKey } from "@/lib/access-shared";
 import { PageHeader, Card, Badge, BrandDot } from "@/components/ui";
 import { normKey } from "@/lib/import/normalize";
 import { fmtMAD, fmtDateShort } from "@/lib/format";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Recherche" };
@@ -19,7 +20,7 @@ export default async function RecherchePage(props: { searchParams: Promise<{ q?:
   if (!key) return <PageHeader eyebrow="Recherche universelle" title="Rechercher" subtitle="Produit, client, marque, dossier réglementaire, tâche, campagne, contenu…" />;
   const like = `%${key}%`;
   const [products, clients, brands, tasks, regs, campaigns, contents] = await Promise.all([
-    db.execute(sql`select p.id, p.name, p.sku, b.name as brand, b.color, (select coalesce(sum(amount),0)::float8 from sales s where s.product_id = p.id and s.date >= current_date - 400) as revenue from products p left join brands b on b.id = p.brand_id where p.name_key like ${like} or p.sku like ${like} or exists (select 1 from product_aliases a where a.product_id = p.id and a.alias like ${like}) order by revenue desc limit 15`).catch(() => ({ rows: [] })),
+    db.execute(sql`select p.id, p.name, p.sku, b.name as brand, b.color, (select coalesce(sum(amount),0)::float8 from sales s where s.product_id = p.id and s.date >= current_date - 400 and ${saleableSalesFilter()}) as revenue from products p left join brands b on b.id = p.brand_id where p.name_key like ${like} or p.sku like ${like} or exists (select 1 from product_aliases a where a.product_id = p.id and a.alias like ${like}) order by revenue desc limit 15`).catch(() => ({ rows: [] })),
     db.execute(sql`select c.id, c.name, c.city, c.code, (select max(date)::text from sales s where s.client_id = c.id) as last_order, (select coalesce(sum(amount),0)::float8 from sales s where s.client_id = c.id and s.date >= current_date - 365) as revenue from clients c where c.name_key like ${like} or upper(coalesce(c.city,'')) like ${like} or upper(coalesce(c.code,'')) like ${like} or exists (select 1 from client_aliases a where a.client_id = c.id and a.alias like ${like}) order by revenue desc limit 15`),
     db.execute(sql`select id, name, color from brands where upper(name) like ${like} or exists (select 1 from jsonb_array_elements_text(aliases) a where upper(a) like ${like})`),
     db.execute(sql`select t.id, t.title, t.status::text as status, t.due_date::text as due_date, u.name as assignee from tasks t left join users u on u.id = t.assignee_id where upper(t.title) like ${like} order by t.created_at desc limit 10`),

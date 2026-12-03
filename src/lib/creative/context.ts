@@ -31,6 +31,7 @@ import { audienceOf, brandAsProduct, buildProductIntelligence, creativeCategoryO
 import { funnelOf } from "./scoring";
 import { recentConceptsFor } from "./store";
 import type { BusinessContext, CreativeData, CreativePerformance, HookType, TerritoryKey } from "./types";
+import { saleableSalesFilter } from "@/lib/analytics";
 
 export type BrandRef = { id: string; name: string; color: string };
 
@@ -156,7 +157,7 @@ export async function loadCreativeData(ctx: IntelContext, o: LoadCreativeOptions
     loadGeneratorData(ctx, { brandId: brand.id, brandName: brand.name, productId: seed.productId, month: o.month, performance: o.performance }),
     db.execute<{ positioning: string | null; target: string | null }>(sql`select positioning, target from brands where id = ${brand.id}::uuid`),
     seed.productId ? db.execute<ProductSheetRow & { price_retail: number | null; short_name: string | null; marketing_angle: string | null }>(sql`select id, name, short_name, category, price_retail::float8 as price_retail, actives, marketing_angle, benefits, claims, target from products where id = ${seed.productId}::uuid`) : Promise.resolve({ rows: [] as (ProductSheetRow & { price_retail: number | null; short_name: string | null; marketing_angle: string | null })[] }),
-    db.execute<{ name: string; category: string | null }>(sql`select p.name, p.category from products p left join sales s on s.product_id = p.id and s.date >= ${iso(addDays(ctx.refDate, -365))}::date where p.brand_id = ${brand.id}::uuid and p.active group by p.id, p.name, p.category order by coalesce(sum(s.amount), 0) desc limit 1`),
+    db.execute<{ name: string; category: string | null }>(sql`select p.name, p.category from products p left join sales s on s.product_id = p.id and s.date >= ${iso(addDays(ctx.refDate, -365))}::date and ${saleableSalesFilter()} where p.brand_id = ${brand.id}::uuid and p.active group by p.id, p.name, p.category order by coalesce(sum(s.amount), 0) desc limit 1`),
     o.performances ? Promise.resolve(o.performances) : creativePerformances(ctx, brand.id),
     recentConceptsFor(brand.id, since),
     contentRefs(),

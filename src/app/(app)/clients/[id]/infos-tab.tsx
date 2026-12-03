@@ -25,7 +25,7 @@ import { LegalEntitiesCard, MergeCard } from "./entities-merge";
 export async function ClientInfosTab({ client, billing, sp }: {
   client: Client;
   billing: { ready: boolean; missing: string[]; recommended: string[] };
-  sp: { done?: string; error?: string; merge?: string; mergeq?: string };
+  sp: { done?: string; error?: string; merge?: string; mergeq?: string; sorties?: string };
 }) {
   const [settings, modes, brands, users, commercial, history, links, canEdit, canValidate, groupName, groups, natures] = await Promise.all([
     getSettings(), listPaymentModes(), listBrands(),
@@ -112,8 +112,13 @@ export async function ClientInfosTab({ client, billing, sp }: {
             <Card title="Sorties marketing">
               <form action={internalClientAction} className="space-y-1.5 text-[13px]">
                 <input type="hidden" name="id" value={client.id} />
-                <p className="text-muted">Client interne (échantillons animation, médical, digital, commercial) : ses BL ne font jamais de CA ; les produits sortis deviennent une charge marketing de la nature choisie, au coût de revient figé. Il disparaît des ventes, segments et classements.</p>
+                <p className="text-muted">Client interne (échantillons animation, médical, digital, commercial, casse…) : un échantillon n&apos;est jamais une vente. Ses BL ne font jamais de CA ni d&apos;unités vendues ; les produits sortis deviennent une charge marketing de la nature choisie, au coût de revient. Il disparaît des ventes, segments et classements. Rétroactif : ses BL déjà validés passent en charge, ses anciennes lignes de vente ne sont plus lues comme des ventes (rien n&apos;est supprimé).</p>
+                {sp.sorties && (() => {
+                  const [n, amount, unvalued] = sp.sorties.split(":");
+                  return <p className="rounded-md bg-green-soft text-green px-2 py-1.5 text-[12.5px]">{Number(n) ? `${n} ligne(s) de BL passée(s) en charge d'échantillons, ${amount} MAD HT.` : "Aucun BL validé à rattraper."}{Number(unvalued) ? ` ${unvalued} ligne(s) sans coût de revient ou sans marque : non valorisée(s), à compléter sur la fiche produit.` : ""}</p>;
+                })()}
                 <label className="flex items-center gap-1.5"><input type="checkbox" name="isInternal" value="1" defaultChecked={client.isInternal} disabled={!canValidate} /> Client interne (sorties marketing)</label>
+                <label className="block text-[12px] text-muted">Nature de sortie</label>
                 <select name="natureKey" defaultValue={client.outputNatureKey ?? ""} className="select h-8 text-[12.5px] w-full" disabled={!canValidate}>
                   <option value="">Nature de sortie…</option>
                   {natures.map((n) => <option key={n.key} value={n.key}>{n.label}</option>)}
